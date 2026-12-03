@@ -35,9 +35,9 @@ jobs:
         uses: actions/cache@v6
         with:
           path: .cache/key5linux-pacman/pkg
-          key: key5linux-pacman-${{ runner.os }}-${{ hashFiles('key5linux/packages.x86_64') }}-${{ steps.pacman-cache-date.outputs.week }}
+          key: key5linux-pacman-${{ runner.os }}-${{ hashFiles('key5linux/packages.x86_64', 'key5linux/packages.base.x86_64') }}-${{ steps.pacman-cache-date.outputs.week }}
           restore-keys: |
-            key5linux-pacman-${{ runner.os }}-${{ hashFiles('key5linux/packages.x86_64') }}-
+            key5linux-pacman-${{ runner.os }}-${{ hashFiles('key5linux/packages.x86_64', 'key5linux/packages.base.x86_64') }}-
             key5linux-pacman-${{ runner.os }}-
 
       - name: Build Key5Linux bootable images on Arch Linux
