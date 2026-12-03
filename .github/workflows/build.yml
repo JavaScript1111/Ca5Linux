@@ -40,9 +40,9 @@ jobs:
           make -C key5linux PYTHON="$PWD/.venv-ci/bin/python" gpu-lib test 2>&1 | tee /tmp/key5-test.log
           rc="${PIPESTATUS[0]}"
           if [ "${rc}" -ne 0 ]; then
-            grep -E "key5gpu64|FAIL:|ERROR:|error:|Traceback|Segmentation|fault" /tmp/key5-test.log \
-              | grep -vE "^test_|^\.\.\. ok" | head -8 | while IFS= read -r line; do
-                printf '::error::%s\n' "${line:0:220}"
+            grep -oE "Vulkan init failed at [a-zA-Z_]+:[0-9]+|FAIL: [A-Za-z0-9_.]+|ERROR: [A-Za-z0-9_.]+|Segmentation fault" /tmp/key5-test.log \
+              | sort | uniq -c | while read -r cnt msg; do
+                printf '::error::%s (count: %s)\n' "${msg:0:200}" "$cnt"
               done
             exit 1
           fi
