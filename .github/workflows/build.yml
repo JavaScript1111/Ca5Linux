@@ -27,10 +27,25 @@ jobs:
         run: |
           make -C key5linux PYTHON="$PWD/.venv-ci/bin/python" gpu-lib test screenshot screenshot64
 
+      - name: Set Arch package cache key
+        id: pacman-cache-date
+        run: echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Arch Linux package downloads
+        uses: actions/cache@v6
+        with:
+          path: .cache/key5linux-pacman/pkg
+          key: key5linux-pacman-${{ runner.os }}-${{ hashFiles('key5linux/packages.x86_64') }}-${{ steps.pacman-cache-date.outputs.week }}
+          restore-keys: |
+            key5linux-pacman-${{ runner.os }}-${{ hashFiles('key5linux/packages.x86_64') }}-
+            key5linux-pacman-${{ runner.os }}-
+
       - name: Build Key5Linux bootable images on Arch Linux
         run: |
+          mkdir -p .cache/key5linux-pacman/pkg
           docker run --rm --privileged \
             -v "$PWD:/workspace" \
+            -v "$PWD/.cache/key5linux-pacman/pkg:/var/cache/pacman/pkg" \
             -w /workspace \
             archlinux:latest \
             bash key5linux/tools/build_archiso.sh
@@ -39,12 +54,11 @@ jobs:
         run: |
           bash key5linux/tools/qemu_boot_smoke.sh key5linux.iso
 
-      - name: Upload bootable images & 64-bit preview
-        uses: actions/upload-artifact@v4
+      - name: Upload ISO & 64-bit previews
+        uses: actions/upload-artifact@v7
         with:
           name: key5linux-boot-images
           path: |
             key5linux.iso
-            key5linux.img
             build/key5linux-desktop-preview.png
             build/key5linux-desktop-64bit.png
