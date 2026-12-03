@@ -73,6 +73,42 @@ class Key5LinuxDesktopTests(unittest.TestCase):
         self.assertIn("Arch Linux", copyrights_doc)
         self.assertIn("GPL-2.0", copyrights_doc)
 
+    def test_minimal_package_set_without_releng_rescue_tooling(self) -> None:
+        base_pkgs = (REPO_ROOT / "key5linux/packages.base.x86_64").read_text(encoding="utf-8")
+        desktop_pkgs = (REPO_ROOT / "key5linux/packages.x86_64").read_text(encoding="utf-8")
+
+        def package_names(text: str) -> set:
+            return {line.split("#", 1)[0].strip() for line in text.splitlines() if line.split("#", 1)[0].strip()}
+
+        names = package_names(base_pkgs) | package_names(desktop_pkgs)
+        # Essential boot/runtime packages stay present
+        for required in ("base", "linux", "linux-firmware", "mkinitcpio", "mkinitcpio-archiso",
+                         "syslinux", "zsh", "networkmanager", "gcc"):
+            self.assertIn(required, names)
+        # Upstream releng rescue/installer tooling must not be shipped
+        for junk in ("archinstall", "arch-install-scripts", "clonezilla", "gparted", "testdisk",
+                     "ddrescue", "fsarchiver", "partimage", "partclone", "memtest86+",
+                     "memtest86+-efi", "cloud-init", "brltty", "espeakup", "grub", "refind",
+                     "edk2-shell", "nbd", "nfs-utils", "mkinitcpio-nfs-utils", "openssh",
+                     "modemmanager", "open-vm-tools", "virtualbox-guest-utils-nox", "gpm"):
+            self.assertNotIn(junk, names)
+
+        build_script = (REPO_ROOT / "key5linux/tools/build_archiso.sh").read_text(encoding="utf-8")
+        self.assertIn("packages.base.x86_64", build_script)
+        self.assertIn('rm -f "${PROFILE_DIR}/packages.x86_64"', build_script)
+        # releng live-install helpers are stripped from the profile overlay
+        self.assertIn(".automated_script.sh", build_script)
+        self.assertIn("choose-mirror", build_script)
+        self.assertIn("livecd-sound", build_script)
+        # initramfs carries only local ISO boot hooks, no PXE/netboot hooks
+        self.assertIn(
+            "HOOKS=(base udev microcode modconf memdisk archiso archiso_loop_mnt block filesystems keyboard)",
+            build_script,
+        )
+        # boot menu entries for stripped tools are removed
+        self.assertIn("03-archiso-memtest86+", build_script)
+        self.assertIn("archiso_pxe.cfg", build_script)
+
     def test_no_lvgl_dependency(self) -> None:
         for py_file in (REPO_ROOT / "key5linux/desktop").glob("*.py"):
             src = py_file.read_text(encoding="utf-8")

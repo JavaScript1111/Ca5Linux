@@ -39,6 +39,12 @@ text = re.sub(r'^iso_label=.*$', 'iso_label="KEY5_$(date --date="@${SOURCE_DATE_
 text = re.sub(r'^iso_publisher=.*$', 'iso_publisher="Key5Linux (based on Arch Linux & Linux Kernel)"', text, flags=re.M)
 text = re.sub(r'^iso_application=.*$', 'iso_application="Key5Linux Live/Rescue OS"', text, flags=re.M)
 
+# Drop file_permissions entries for stripped releng helper files
+for obsolete in ("/root/.automated_script.sh", "/root/.gnupg",
+                 "/usr/local/bin/choose-mirror", "/usr/local/bin/Installation_guide",
+                 "/usr/local/bin/livecd-sound"):
+    text = re.sub(r'^\s*\["' + re.escape(obsolete) + r'"\]="[^"]*"\n', '', text, flags=re.M)
+
 perms_block = (
     '  ["/usr/bin/key5linux-desktop"]="0:0:755"\n'
     '  ["/usr/bin/key5linux-session"]="0:0:755"\n'
@@ -53,21 +59,54 @@ else:
 path.write_text(text, encoding="utf-8")
 PY
 
-echo "[4/7] Resolving and appending Key5Linux desktop packages..."
-while IFS= read -r line; do
-    pkg="${line%%#*}"
-    pkg="$(echo "${pkg}" | xargs)"
-    [ -z "${pkg}" ] && continue
-    if pacman -Si "${pkg}" >/dev/null 2>&1; then
-        echo "${pkg}" >> "${PROFILE_DIR}/packages.x86_64"
-    else
-        echo "[WARN] Optional package '${pkg}' not found in mirror; skipping."
-    fi
-done < "${REPO_ROOT}/key5linux/packages.x86_64"
+echo "[4/7] Composing minimal Key5Linux package set (base + desktop, no releng rescue toolset)..."
+rm -f "${PROFILE_DIR}/packages.x86_64"
+for pkg_list in packages.base.x86_64 packages.x86_64; do
+    while IFS= read -r line; do
+        pkg="${line%%#*}"
+        pkg="$(echo "${pkg}" | xargs)"
+        [ -z "${pkg}" ] && continue
+        if pacman -Si "${pkg}" >/dev/null 2>&1; then
+            echo "${pkg}" >> "${PROFILE_DIR}/packages.x86_64"
+        else
+            echo "[WARN] Optional package '${pkg}' not found in mirror; skipping."
+        fi
+    done < "${REPO_ROOT}/key5linux/${pkg_list}"
+done
 sort -u -o "${PROFILE_DIR}/packages.x86_64" "${PROFILE_DIR}/packages.x86_64"
 
 echo "[5/7] Installing Key5Linux desktop suite, assets, and Linux/Arch copyright files into airootfs..."
 cp -a "${REPO_ROOT}/key5linux/airootfs/." "${PROFILE_DIR}/airootfs/"
+
+echo "      Stripping upstream releng rescue/live-install helpers that are not part of Key5Linux..."
+rm -f "${PROFILE_DIR}/airootfs/root/.automated_script.sh" \
+      "${PROFILE_DIR}/airootfs/usr/local/bin/choose-mirror" \
+      "${PROFILE_DIR}/airootfs/usr/local/bin/Installation_guide" \
+      "${PROFILE_DIR}/airootfs/usr/local/bin/livecd-sound" \
+      "${PROFILE_DIR}/airootfs/etc/systemd/system/choose-mirror.service" \
+      "${PROFILE_DIR}/airootfs/etc/systemd/system/livecd-talk.service" \
+      "${PROFILE_DIR}/airootfs/etc/systemd/system/livecd-alsa-unmuter.service" \
+      "${PROFILE_DIR}/airootfs/etc/systemd/system/dbus-org.freedesktop.ModemManager1.service" \
+      "${PROFILE_DIR}/airootfs/etc/systemd/system/dbus-org.freedesktop.network1.service"
+rm -rf "${PROFILE_DIR}/airootfs/usr/local/share/livecd-sounds" \
+       "${PROFILE_DIR}/airootfs/root/.gnupg" \
+       "${PROFILE_DIR}/airootfs/etc/ssh" \
+       "${PROFILE_DIR}/airootfs/etc/systemd/system/cloud-init.target.wants"
+for svc in choose-mirror.service sshd.service ModemManager.service \
+           hv_fcopy_daemon.service hv_kvp_daemon.service hv_vss_daemon.service \
+           vboxservice.service vmtoolsd.service vmware-vmblock-fuse.service \
+           livecd-talk.service; do
+    rm -f "${PROFILE_DIR}/airootfs/etc/systemd/system/multi-user.target.wants/${svc}"
+done
+rm -f "${PROFILE_DIR}/airootfs/etc/systemd/system/sockets.target.wants/pcscd.socket" \
+      "${PROFILE_DIR}/airootfs/etc/systemd/system/sound.target.wants/livecd-alsa-unmuter.service"
+
+# Minimal initramfs: local ISO boot only, no releng PXE/netboot hooks (nbd/nfs/http)
+cat > "${PROFILE_DIR}/airootfs/etc/mkinitcpio.conf.d/archiso.conf" <<'HOOKS_EOF'
+HOOKS=(base udev microcode modconf memdisk archiso archiso_loop_mnt block filesystems keyboard)
+COMPRESSION="xz"
+COMPRESSION_OPTIONS=(-9e)
+HOOKS_EOF
 
 mkdir -p "${PROFILE_DIR}/airootfs/usr/lib/key5linux/key5linux"
 cp -a "${REPO_ROOT}/key5linux/__init__.py" "${PROFILE_DIR}/airootfs/usr/lib/key5linux/key5linux/"
@@ -90,8 +129,12 @@ for lic in COPYRIGHTS.md COPYING CREDITS; do
 done
 
 if [ -f "${PROFILE_DIR}/airootfs/root/.zlogin" ]; then
-    printf '\n# Auto-launch Key5Linux graphical desktop on tty1\nsource /etc/profile.d/zz-key5linux-autostart.sh\n' \
-        >> "${PROFILE_DIR}/airootfs/root/.zlogin"
+    # Clean Key5Linux login script: drops releng's automated-script and
+    # screen-reader hooks, keeps only the graphical desktop auto-launch.
+    cat > "${PROFILE_DIR}/airootfs/root/.zlogin" <<'ZLOGIN_EOF'
+# Auto-launch Key5Linux graphical desktop on tty1
+source /etc/profile.d/zz-key5linux-autostart.sh
+ZLOGIN_EOF
 fi
 
 # Configure Arch Linux NetworkManager as the unified Ethernet DHCP + Wi-Fi manager on boot
@@ -110,9 +153,32 @@ dhcp=internal
 dns=default
 EOF
 
+# Drop boot menu entries for stripped tools (memtest86+, speech, PXE netboot)
+rm -f "${PROFILE_DIR}/efiboot/loader/entries/02-archiso-speech-linux.conf" \
+      "${PROFILE_DIR}/efiboot/loader/entries/"03-archiso-memtest86+*.conf \
+      "${PROFILE_DIR}/syslinux/archiso_pxe.cfg" \
+      "${PROFILE_DIR}/syslinux/archiso_pxe-linux.cfg"
+
 # Rebrand bootloader menu titles (preserving license headers) and add serial + VGA console
 python3 - "${PROFILE_DIR}" <<'PY'
 import pathlib, re, sys
+
+def drop_label_blocks(text: str, names: set[str]) -> str:
+    """Remove syslinux `LABEL <name>` blocks (until the next LABEL) for stripped tools."""
+    lines = text.splitlines(keepends=True)
+    out, i = [], 0
+    while i < len(lines):
+        if lines[i].startswith("LABEL "):
+            name = lines[i].split(None, 1)[1].strip()
+            j = i + 1
+            while j < len(lines) and not lines[j].startswith("LABEL "):
+                j += 1
+            if name in names:
+                i = j
+                continue
+        out.append(lines[i])
+        i += 1
+    return "".join(out)
 
 root = pathlib.Path(sys.argv[1])
 for folder in ("efiboot", "grub", "syslinux"):
@@ -143,6 +209,16 @@ for folder in ("efiboot", "grub", "syslinux"):
         txt = re.sub(r'^set timeout=\d+', 'set timeout=3', txt, flags=re.M)
         if txt != orig:
             cfg.write_text(txt, encoding="utf-8")
+
+# Remove boot menu entries of tools no longer shipped in the image
+for cfg_name, names in {
+    "syslinux.cfg": {"pxe"},
+    "archiso_sys-linux.cfg": {"archspeech"},
+    "archiso_tail.cfg": {"memtest"},
+}.items():
+    cfg = root / "syslinux" / cfg_name
+    if cfg.is_file():
+        cfg.write_text(drop_label_blocks(cfg.read_text(encoding="utf-8"), names), encoding="utf-8")
 PY
 
 echo "[6/7] Running mkarchiso to build Key5Linux ISO..."

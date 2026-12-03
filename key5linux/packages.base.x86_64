@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# Minimal Arch Linux base required to boot and run the Key5Linux live system.
+# The upstream archiso releng rescue/installer toolset (clonezilla, gparted,
+# testdisk, ddrescue, memtest86+, archinstall, cloud-init, install docs,
+# PXE/netboot helpers, ...) is intentionally NOT included here.
+# Desktop software lives in key5linux/packages.x86_64.
+amd-ucode
+base
+dosfstools
+e2fsprogs
+intel-ucode
+linux
+linux-firmware
+mkinitcpio
+mkinitcpio-archiso
+mtools
+syslinux
+systemd-resolvconf
+zsh
