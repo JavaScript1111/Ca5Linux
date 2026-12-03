@@ -216,6 +216,11 @@ static double now_ms_monotonic(void) {
         if (!ctx->vk.field) return false;                          \
     } while (0)
 
+#define VK_INIT_FAIL() do { \
+    fprintf(stderr, "[key5gpu64] Vulkan init failed at %s:%d\n", __func__, __LINE__); \
+    return false; \
+} while (0)
+
 #define VK_LOAD_DEV(field, name)                                              \
     do {                                                                      \
         ctx->vk.field = (PFN_##name)ctx->vk.vkGetDeviceProcAddr(ctx->dev, #name); \
@@ -868,9 +873,9 @@ static bool try_init_hw_vk(Key5Renderer64* ctx) {
 
     k->lib_vk = dlopen("libvulkan.so.1", RTLD_LAZY | RTLD_LOCAL);
     if (!k->lib_vk) k->lib_vk = dlopen("libvulkan.so", RTLD_LAZY | RTLD_LOCAL);
-    if (!k->lib_vk) return false;
+    if (!k->lib_vk) VK_INIT_FAIL();
     k->gpa = (PFN_vkGetInstanceProcAddr)dlsym(k->lib_vk, "vkGetInstanceProcAddr");
-    if (!k->gpa) return false;
+    if (!k->gpa) VK_INIT_FAIL();
 
     VK_LOAD_INST(vkCreateInstance, vkCreateInstance);
     VK_LOAD_INST(vkEnumeratePhysicalDevices, vkEnumeratePhysicalDevices);
@@ -894,13 +899,13 @@ static bool try_init_hw_vk(Key5Renderer64* ctx) {
     memset(&ii, 0, sizeof(ii));
     ii.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
     ii.pApplicationInfo = &app;
-    if (k->vkCreateInstance(&ii, NULL, &ctx->instance) != VK_SUCCESS) return false;
+    if (k->vkCreateInstance(&ii, NULL, &ctx->instance) != VK_SUCCESS) VK_INIT_FAIL();
 
     uint32_t n_dev = 0;
-    if (k->vkEnumeratePhysicalDevices(ctx->instance, &n_dev, NULL) != VK_SUCCESS || n_dev == 0) return false;
+    if (k->vkEnumeratePhysicalDevices(ctx->instance, &n_dev, NULL) != VK_SUCCESS || n_dev == 0) VK_INIT_FAIL();
     VkPhysicalDevice* devs = (VkPhysicalDevice*)malloc(sizeof(VkPhysicalDevice) * n_dev);
-    if (!devs) return false;
-    if (k->vkEnumeratePhysicalDevices(ctx->instance, &n_dev, devs) != VK_SUCCESS) { free(devs); return false; }
+    if (!devs) VK_INIT_FAIL();
+    if (k->vkEnumeratePhysicalDevices(ctx->instance, &n_dev, devs) != VK_SUCCESS) { free(devs); VK_INIT_FAIL(); }
 
     bool found = false;
     for (uint32_t d = 0; d < n_dev && !found; ++d) {
@@ -925,7 +930,7 @@ static bool try_init_hw_vk(Key5Renderer64* ctx) {
         free(qf_props);
     }
     free(devs);
-    if (!found) return false;
+    if (!found) VK_INIT_FAIL();
 
     float priority = 1.0f;
     VkDeviceQueueCreateInfo qi;
@@ -940,7 +945,7 @@ static bool try_init_hw_vk(Key5Renderer64* ctx) {
     di.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
     di.queueCreateInfoCount = 1;
     di.pQueueCreateInfos = &qi;
-    if (k->vkCreateDevice(ctx->pdev, &di, NULL, &ctx->dev) != VK_SUCCESS) return false;
+    if (k->vkCreateDevice(ctx->pdev, &di, NULL, &ctx->dev) != VK_SUCCESS) VK_INIT_FAIL();
 
     VK_LOAD_DEV(vkGetDeviceQueue, vkGetDeviceQueue);
     VK_LOAD_DEV(vkCreateCommandPool, vkCreateCommandPool);
@@ -999,14 +1004,14 @@ static bool try_init_hw_vk(Key5Renderer64* ctx) {
     VK_LOAD_DEV(vkCmdDraw, vkCmdDraw);
 
     k->vkGetDeviceQueue(ctx->dev, ctx->qf, 0, &ctx->queue);
-    if (!ctx->queue) return false;
+    if (!ctx->queue) VK_INIT_FAIL();
 
     VkCommandPoolCreateInfo pi;
     memset(&pi, 0, sizeof(pi));
     pi.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
     pi.queueFamilyIndex = ctx->qf;
     pi.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
-    if (k->vkCreateCommandPool(ctx->dev, &pi, NULL, &ctx->pool) != VK_SUCCESS) return false;
+    if (k->vkCreateCommandPool(ctx->dev, &pi, NULL, &ctx->pool) != VK_SUCCESS) VK_INIT_FAIL();
 
     VkCommandBufferAllocateInfo ai;
     memset(&ai, 0, sizeof(ai));
@@ -1014,17 +1019,17 @@ static bool try_init_hw_vk(Key5Renderer64* ctx) {
     ai.commandPool = ctx->pool;
     ai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
     ai.commandBufferCount = 1;
-    if (k->vkAllocateCommandBuffers(ctx->dev, &ai, &ctx->cmd) != VK_SUCCESS) return false;
-    if (k->vkAllocateCommandBuffers(ctx->dev, &ai, &ctx->cmd_upload) != VK_SUCCESS) return false;
+    if (k->vkAllocateCommandBuffers(ctx->dev, &ai, &ctx->cmd) != VK_SUCCESS) VK_INIT_FAIL();
+    if (k->vkAllocateCommandBuffers(ctx->dev, &ai, &ctx->cmd_upload) != VK_SUCCESS) VK_INIT_FAIL();
 
     VkFenceCreateInfo fe;
     memset(&fe, 0, sizeof(fe));
     fe.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
-    if (k->vkCreateFence(ctx->dev, &fe, NULL, &ctx->fence) != VK_SUCCESS) return false;
-    if (k->vkCreateFence(ctx->dev, &fe, NULL, &ctx->fence_upload) != VK_SUCCESS) return false;
+    if (k->vkCreateFence(ctx->dev, &fe, NULL, &ctx->fence) != VK_SUCCESS) VK_INIT_FAIL();
+    if (k->vkCreateFence(ctx->dev, &fe, NULL, &ctx->fence_upload) != VK_SUCCESS) VK_INIT_FAIL();
 
-    if (!vk_make_render_passes(ctx)) return false;
-    if (!vk_make_targets(ctx)) return false;
+    if (!vk_make_render_passes(ctx)) VK_INIT_FAIL();
+    if (!vk_make_targets(ctx)) VK_INIT_FAIL();
 
     /* Shared linear/clamp sampler */
     VkSamplerCreateInfo si;
@@ -1037,37 +1042,37 @@ static bool try_init_hw_vk(Key5Renderer64* ctx) {
     si.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     si.maxLod = 0.0f;
-    if (k->vkCreateSampler(ctx->dev, &si, NULL, &ctx->sampler) != VK_SUCCESS) return false;
+    if (k->vkCreateSampler(ctx->dev, &si, NULL, &ctx->sampler) != VK_SUCCESS) VK_INIT_FAIL();
 
     /* Empty RGBA8 glyph/icon atlas at the fixed bridge size */
     if (!vk_make_image(ctx, K5_ATLAS_W, K5_ATLAS_H, VK_FORMAT_R8G8B8A8_UNORM,
                        VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-                       &ctx->atl, &ctx->atl_mem, &ctx->atl_view)) return false;
+                       &ctx->atl, &ctx->atl_mem, &ctx->atl_view)) VK_INIT_FAIL();
     {
         size_t zero_bytes = (size_t)K5_ATLAS_W * K5_ATLAS_H * 4;
         void* zeros = calloc(1, zero_bytes);
-        if (!zeros) return false;
+        if (!zeros) VK_INIT_FAIL();
         bool ok = vk_upload_rows(ctx, ctx->atl, VK_FORMAT_R8G8B8A8_UNORM,
                                  K5_ATLAS_W, K5_ATLAS_H, zeros, 0, K5_ATLAS_H, 4, true);
         free(zeros);
-        if (!ok) return false;
+        if (!ok) VK_INIT_FAIL();
     }
 
     /* Host-visible instance SSBO (Key5Instance64 stream) */
     if (!vk_make_buffer(ctx, (VkDeviceSize)K5_MAX_INSTANCES * K5_INSTANCE_BYTES,
                         VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
                         VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-                        &ctx->inst_buf, &ctx->inst_mem, &ctx->inst_mapped)) return false;
+                        &ctx->inst_buf, &ctx->inst_mem, &ctx->inst_mapped)) VK_INIT_FAIL();
 
     /* Host-visible readback buffers */
     size_t rb8_bytes = (size_t)ctx->width * (size_t)ctx->height * 4;
     size_t rb16_bytes = (size_t)ctx->width * (size_t)ctx->height * 8;
     if (!vk_make_buffer(ctx, (VkDeviceSize)rb8_bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                         VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-                        &ctx->rb8, &ctx->rb8_mem, &ctx->rb8_mapped)) return false;
+                        &ctx->rb8, &ctx->rb8_mem, &ctx->rb8_mapped)) VK_INIT_FAIL();
     if (!vk_make_buffer(ctx, (VkDeviceSize)rb16_bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                         VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-                        &ctx->rb16, &ctx->rb16_mem, &ctx->rb16_mapped)) return false;
+                        &ctx->rb16, &ctx->rb16_mem, &ctx->rb16_mapped)) VK_INIT_FAIL();
 
     /* Descriptor set: SSBO + atlas + wallpaper + RGBA16 frame */
     VkDescriptorSetLayoutBinding bindings[4];
@@ -1094,7 +1099,7 @@ static bool try_init_hw_vk(Key5Renderer64* ctx) {
     dl.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
     dl.bindingCount = 4;
     dl.pBindings = bindings;
-    if (k->vkCreateDescriptorSetLayout(ctx->dev, &dl, NULL, &ctx->ds_layout) != VK_SUCCESS) return false;
+    if (k->vkCreateDescriptorSetLayout(ctx->dev, &dl, NULL, &ctx->ds_layout) != VK_SUCCESS) VK_INIT_FAIL();
 
     VkDescriptorPoolSize pool_sizes[2];
     memset(pool_sizes, 0, sizeof(pool_sizes));
@@ -1109,7 +1114,7 @@ static bool try_init_hw_vk(Key5Renderer64* ctx) {
     dpi.maxSets = 1;
     dpi.poolSizeCount = 2;
     dpi.pPoolSizes = pool_sizes;
-    if (k->vkCreateDescriptorPool(ctx->dev, &dpi, NULL, &ctx->ds_pool) != VK_SUCCESS) return false;
+    if (k->vkCreateDescriptorPool(ctx->dev, &dpi, NULL, &ctx->ds_pool) != VK_SUCCESS) VK_INIT_FAIL();
 
     VkDescriptorSetAllocateInfo dsi;
     memset(&dsi, 0, sizeof(dsi));
@@ -1117,10 +1122,10 @@ static bool try_init_hw_vk(Key5Renderer64* ctx) {
     dsi.descriptorPool = ctx->ds_pool;
     dsi.descriptorSetCount = 1;
     dsi.pSetLayouts = &ctx->ds_layout;
-    if (k->vkAllocateDescriptorSets(ctx->dev, &dsi, &ctx->ds) != VK_SUCCESS) return false;
+    if (k->vkAllocateDescriptorSets(ctx->dev, &dsi, &ctx->ds) != VK_SUCCESS) VK_INIT_FAIL();
 
-    if (!vk_write_common_descriptors(ctx)) return false;
-    if (!vk_make_pipelines(ctx)) return false;
+    if (!vk_write_common_descriptors(ctx)) VK_INIT_FAIL();
+    if (!vk_make_pipelines(ctx)) VK_INIT_FAIL();
 
     ctx->hw_vk_ready = true;
     {

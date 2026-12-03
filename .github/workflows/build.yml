@@ -36,7 +36,16 @@ jobs:
           # lavapipe (mesa-vulkan-drivers) exercises the real Vulkan backend in CI
           KEY5_REQUIRE_VULKAN: "1"
         run: |
-          make -C key5linux PYTHON="$PWD/.venv-ci/bin/python" gpu-lib test
+          set +e
+          make -C key5linux PYTHON="$PWD/.venv-ci/bin/python" gpu-lib test 2>&1 | tee /tmp/key5-test.log
+          rc="${PIPESTATUS[0]}"
+          if [ "${rc}" -ne 0 ]; then
+            grep -nE "FAIL|ERROR|Error|error:|Traceback|assert|Vulkan|Segmentation|fault" -A 6 /tmp/key5-test.log \
+              | head -60 | sed 's/^/  /' | while IFS= read -r line; do
+                printf '::error::%s\n' "${line:0:220}"
+              done
+            exit 1
+          fi
 
   build-iso:
     name: Bootable ISO build & QEMU boot verification
