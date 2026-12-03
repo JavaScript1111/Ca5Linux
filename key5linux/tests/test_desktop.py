@@ -105,6 +105,13 @@ class Key5LinuxDesktopTests(unittest.TestCase):
             "HOOKS=(base udev microcode modconf memdisk archiso archiso_loop_mnt block filesystems keyboard)",
             build_script,
         )
+        # fast compression: zstd for squashfs and initramfs instead of xz
+        self.assertIn("'-comp' 'zstd'", build_script)
+        self.assertIn('COMPRESSION="zstd"', build_script)
+        self.assertNotIn("COMPRESSION=\"xz\"", build_script)
+        # host build tooling trimmed to what the two used bootmodes need
+        self.assertIn("archiso syslinux mtools dosfstools xorriso squashfs-tools python gcc", build_script)
+        self.assertNotIn("edk2-ovmf", build_script)
         # boot menu entries for stripped tools are removed
         self.assertIn("03-archiso-memtest86+", build_script)
         self.assertIn("archiso_pxe.cfg", build_script)

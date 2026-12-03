@@ -3,19 +3,48 @@ name: Build Key5Linux ISO
 on:
   push:
     branches: [ main, master, 'arena/**' ]
+    tags: [ 'v*' ]
   pull_request:
     branches: [ main, master ]
   workflow_dispatch:
 
-jobs:
-  build:
-    runs-on: ubuntu-latest
+concurrency:
+  group: key5linux-${{ github.ref }}
+  cancel-in-progress: true
 
+jobs:
+  desktop-tests:
+    name: Desktop & Key5GPU-64 regression tests
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
 
-      - name: Install host test dependencies
+      - name: Install test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-venv
+          python3 -m venv .venv-ci
+          .venv-ci/bin/pip install --upgrade pip
+          .venv-ci/bin/pip install pygame-ce Pillow
+
+      - name: Build Key5GPU-64 engine & run desktop regression tests
+        run: |
+          make -C key5linux PYTHON="$PWD/.venv-ci/bin/python" gpu-lib test
+
+  build-iso:
+    name: Bootable ISO build & QEMU boot verification
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+
+      - name: Install host build & test dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential python3 python3-venv qemu-system-x86

@@ -39,11 +39,12 @@
 
 ## Сборка через GitHub Actions (`.github/workflows/build.yml`) и локально
 
-Workflow [`.github/workflows/build.yml`](.github/workflows/build.yml) (адаптированный из `ObsinOS` под Arch Linux):
-1. Компилирует нативный движок `libkey5gpu64.so`, прогоняет тесты и генерирует 8-битное и **64-битное (`RGBA16`)** превью (`make -C key5linux gpu-lib test screenshot screenshot64`).
-2. Собирает загрузочные образы **`key5linux.iso`** и **`key5linux.img`** через `mkarchiso` в официальном контейнере `archlinux:latest` (со встроенным `/usr/lib/key5linux/libkey5gpu64.so` и GPU/сетевыми пакетами Arch Linux).
-3. Проверяет загрузку `key5linux.iso` в `QEMU` (`key5linux/tools/qemu_boot_smoke.sh`).
-4. Публикует артефакт **`key5linux-boot-images`** (`key5linux.iso`, `key5linux.img`, `key5linux-desktop-preview.png` и 64-битный `key5linux-desktop-64bit.png`).
+Workflow [`.github/workflows/build.yml`](.github/workflows/build.yml) (адаптированный из `ObsinOS` под Arch Linux) разделён на быструю и полную проверки:
+
+- **`desktop-tests` (каждый push/PR, ~1–2 минуты)**: компилирует нативный движок `libkey5gpu64.so` и прогоняет все регрессионные тесты рабочего стола (`make -C key5linux gpu-lib test`).
+- **`build-iso` (тег `v*` или ручной запуск «Run workflow»)**: дополнительно генерирует 8-битное и **64-битное (`RGBA16`)** превью, собирает загрузочный **`key5linux.iso`** через `mkarchiso` в контейнере `archlinux:latest` (сжатие `zstd` — быстрая сборка и быстрая распаковка при загрузке), проверяет загрузку ISO в `QEMU` (`key5linux/tools/qemu_boot_smoke.sh`) и публикует артефакт **`key5linux-boot-images`** (`key5linux.iso` + превью). ISO — гибридный образ: он пишется на флешку напрямую (`dd`/Rufus/Ventoy), отдельный `.img` не нужен.
+
+Устаревшие прогоны одной ветки автоматически отменяются (`concurrency`).
 
 ### Локальные команды
 

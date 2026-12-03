@@ -17,7 +17,7 @@ if [ ! -d /etc/pacman.d/gnupg/private-keys-v1.d ]; then
     pacman-key --populate archlinux
 fi
 pacman -Syu --noconfirm --needed \
-    archiso grub syslinux mtools dosfstools xorriso squashfs-tools libisoburn edk2-ovmf python gcc
+    archiso syslinux mtools dosfstools xorriso squashfs-tools python gcc
 
 PROFILE_DIR="/tmp/key5-archiso-profile"
 WORK_DIR="/tmp/key5-archiso-work"
@@ -38,6 +38,12 @@ text = re.sub(r'^iso_name=.*$', 'iso_name="key5linux"', text, flags=re.M)
 text = re.sub(r'^iso_label=.*$', 'iso_label="KEY5_$(date --date="@${SOURCE_DATE_EPOCH:-$(date +%s)}" +%Y%m)"', text, flags=re.M)
 text = re.sub(r'^iso_publisher=.*$', 'iso_publisher="Key5Linux (based on Arch Linux & Linux Kernel)"', text, flags=re.M)
 text = re.sub(r'^iso_application=.*$', 'iso_application="Key5Linux Live/Rescue OS"', text, flags=re.M)
+
+# zstd instead of xz for the squashfs rootfs: several times faster image
+# creation (and faster runtime decompression) at a modest size increase.
+text = re.sub(r"^airootfs_image_tool_options=.*$",
+              "airootfs_image_tool_options=('-comp' 'zstd' '-Xcompression-level' '15' '-b' '1M')",
+              text, flags=re.M)
 
 # Drop file_permissions entries for stripped releng helper files
 for obsolete in ("/root/.automated_script.sh", "/root/.gnupg",
@@ -101,11 +107,11 @@ done
 rm -f "${PROFILE_DIR}/airootfs/etc/systemd/system/sockets.target.wants/pcscd.socket" \
       "${PROFILE_DIR}/airootfs/etc/systemd/system/sound.target.wants/livecd-alsa-unmuter.service"
 
-# Minimal initramfs: local ISO boot only, no releng PXE/netboot hooks (nbd/nfs/http)
+# Minimal initramfs: local ISO boot only, no releng PXE/netboot hooks (nbd/nfs/http).
+# zstd keeps initramfs creation fast (xz -9e dominated early build minutes).
 cat > "${PROFILE_DIR}/airootfs/etc/mkinitcpio.conf.d/archiso.conf" <<'HOOKS_EOF'
 HOOKS=(base udev microcode modconf memdisk archiso archiso_loop_mnt block filesystems keyboard)
-COMPRESSION="xz"
-COMPRESSION_OPTIONS=(-9e)
+COMPRESSION="zstd"
 HOOKS_EOF
 
 mkdir -p "${PROFILE_DIR}/airootfs/usr/lib/key5linux/key5linux"
