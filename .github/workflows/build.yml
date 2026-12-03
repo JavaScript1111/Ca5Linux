@@ -26,11 +26,15 @@ jobs:
         run: |
           sudo apt-get update -o Acquire::Retries=5 -o Acquire::http::Timeout=30
           command -v gcc >/dev/null 2>&1 || sudo apt-get install -y gcc
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1
           python3 -m venv .venv-ci 2>/dev/null || { sudo apt-get install -y python3-venv; python3 -m venv .venv-ci; }
           .venv-ci/bin/pip install --upgrade pip
           .venv-ci/bin/pip install pygame-ce Pillow
 
       - name: Build Key5GPU-64 engine & run desktop regression tests
+        env:
+          # lavapipe (mesa-vulkan-drivers) exercises the real Vulkan backend in CI
+          KEY5_REQUIRE_VULKAN: "1"
         run: |
           make -C key5linux PYTHON="$PWD/.venv-ci/bin/python" gpu-lib test
 

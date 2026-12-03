@@ -121,6 +121,7 @@ cp -a "${REPO_ROOT}/key5linux/gpu" "${PROFILE_DIR}/airootfs/usr/lib/key5linux/ke
 
 echo "      Compiling native Key5GPU-64 engine (libkey5gpu64.so, 64-bit RGBA16F / RGBA16)..."
 gcc -std=c11 -O3 -msse4.1 -ftree-vectorize -fPIC -shared -pthread -Wall -Wextra -Werror \
+    -I"${REPO_ROOT}/key5linux/gpu" \
     "${REPO_ROOT}/key5linux/gpu/key5gpu64.c" \
     -o "${PROFILE_DIR}/airootfs/usr/lib/key5linux/libkey5gpu64.so" -ldl -lm
 

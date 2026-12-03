@@ -5,14 +5,23 @@ GPU_LIB_OUT ?= $(REPO_ROOT)/build/libkey5gpu64.so
 SCREENSHOT_OUT ?= $(REPO_ROOT)/build/key5linux-desktop-preview.png
 SCREENSHOT64_OUT ?= $(REPO_ROOT)/build/key5linux-desktop-64bit.png
 
-.PHONY: all gpu-lib test screenshot screenshot64 preview iso qemu-test clean
+.PHONY: all gpu-lib test screenshot screenshot64 preview iso qemu-test spirv clean
 
 all: gpu-lib test screenshot screenshot64
 
 gpu-lib:
 	@mkdir -p $(dir $(GPU_LIB_OUT))
 	$(CC) -std=c11 -O3 -msse4.1 -ftree-vectorize -fPIC -shared -pthread -Wall -Wextra -Werror \
-		gpu/key5gpu64.c -o "$(GPU_LIB_OUT)" -ldl -lm
+		-Igpu gpu/key5gpu64.c -o "$(GPU_LIB_OUT)" -ldl -lm
+
+# Regenerate gpu/key5gpu64_spirv.h from gpu/shaders/*.vert|frag (needs glslangValidator,
+# provided by glslang-tools). The committed header is used when the tool is absent.
+spirv:
+	@if command -v glslangValidator >/dev/null 2>&1; then \
+		bash tools/gen_spirv.sh; \
+	else \
+		echo "[spirv] glslangValidator not found; keeping committed key5gpu64_spirv.h"; \
+	fi
 
 test: gpu-lib
 	KEY5_GPU_LIB="$(GPU_LIB_OUT)" PYTHONPATH="$(REPO_ROOT)" \

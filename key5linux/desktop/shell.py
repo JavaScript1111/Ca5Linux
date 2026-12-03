@@ -1,5 +1,5 @@
 """Key5Linux Fluent Desktop Shell for Arch Linux (modeled 1:1 on ObsinOS, without LVGL),
-powered by the native Key5GPU-64 (OpenGL 3.3 GL_RGBA16F + C11 SIMD 64-bit RGBA16) renderer."""
+powered by the native Key5GPU-64 (Vulkan 64-bit RGBA16 + C11 SIMD 64-bit RGBA16) renderer."""
 
 from __future__ import annotations
 
@@ -133,7 +133,7 @@ class Key5DesktopShell:
         self.gpu_canvas = gpu_canvas or GpuCanvas64(
             width=width,
             height=height,
-            try_hw_gl=(not offscreen and os.environ.get("SDL_VIDEODRIVER") != "dummy"),
+            try_hw=True,
         )
         self.last_render_ms: float = 0.8
         self.gpu_backend_label: str = self.gpu_canvas.backend_name
@@ -1413,22 +1413,6 @@ def run_web_preview(port: int, width: int = 1280, height: int = 720) -> None:
     server.serve_forever()
 
 
-def _create_display_window(width: int, height: int, fullscreen: bool, want_gl: bool) -> Tuple[pygame.Surface, bool]:
-    base_flags = pygame.FULLSCREEN if fullscreen else 0
-    if want_gl:
-        try:
-            pygame.display.gl_set_attribute(pygame.GL_CONTEXT_MAJOR_VERSION, 3)
-            pygame.display.gl_set_attribute(pygame.GL_CONTEXT_MINOR_VERSION, 3)
-            pygame.display.gl_set_attribute(pygame.GL_CONTEXT_PROFILE_MASK, pygame.GL_CONTEXT_PROFILE_CORE)
-            pygame.display.gl_set_attribute(pygame.GL_DOUBLEBUFFER, 1)
-            screen = pygame.display.set_mode((width, height), base_flags | pygame.OPENGL | pygame.DOUBLEBUF)
-            return screen, True
-        except Exception:
-            pass
-    screen = pygame.display.set_mode((width, height), base_flags)
-    return screen, False
-
-
 def main() -> int:
     parser = argparse.ArgumentParser(description="Key5Linux Desktop Environment (Arch Linux · Key5GPU-64)")
     parser.add_argument("--width", type=int, default=1280)
@@ -1452,25 +1436,19 @@ def main() -> int:
 
     pygame.init()
     screen: Optional[pygame.Surface] = None
-    gl_window = False
     actual_w, actual_h = args.width, args.height
 
     if not offscreen:
-        screen, gl_window = _create_display_window(
-            args.width,
-            args.height,
-            fullscreen=not args.windowed,
-            want_gl=(os.environ.get("SDL_VIDEODRIVER") != "dummy"),
-        )
+        base_flags = pygame.FULLSCREEN if not args.windowed else 0
+        screen = pygame.display.set_mode((args.width, args.height), base_flags)
         pygame.display.set_caption(f"{OS_NAME} Desktop (Key5GPU-64)")
         if not args.windowed:
             pygame.mouse.set_visible(False)
         actual_w, actual_h = screen.get_size()
 
-    gpu_canvas = GpuCanvas64(width=actual_w, height=actual_h, try_hw_gl=gl_window)
-    # If SDL opened an OpenGL window but the driver lacked GL 3.3 FBO/shader support, reopen standard surface cleanly
-    if gl_window and not gpu_canvas.is_hw_gpu and not offscreen:
-        screen, gl_window = _create_display_window(actual_w, actual_h, fullscreen=not args.windowed, want_gl=False)
+    # The Vulkan backend renders offscreen into 64-bit RGBA16 and hands the
+    # frame back to SDL as a surface blit; no GL window context is needed.
+    gpu_canvas = GpuCanvas64(width=actual_w, height=actual_h, try_hw=True)
 
     shell = Key5DesktopShell(width=actual_w, height=actual_h, offscreen=offscreen, gpu_canvas=gpu_canvas)
     if args.open_apps:
@@ -1501,15 +1479,9 @@ def main() -> int:
                 break
             shell.handle_event(event)
         shell.step()
-        if shell.gpu_canvas.is_hw_gpu:
-            # Direct zero-copy GPU OpenGL 3.3 GL_RGBA16F (64-bit) render -> SwapBuffers
-            shell.render_gpu(
-                draw_custom_cursor=not args.windowed,
-                need_scanout_rgba8=False,
-                need_hdr_rgba16=False,
-            )
-        else:
-            shell.render(screen, draw_custom_cursor=not args.windowed)
+        # Vulkan and SIMD backends share one presentation path:
+        # 64-bit RGBA16 frame -> IGN-dithered RGBA8 -> SDL surface blit.
+        shell.render(screen, draw_custom_cursor=not args.windowed)
         pygame.display.flip()
         clock.tick(60)
 

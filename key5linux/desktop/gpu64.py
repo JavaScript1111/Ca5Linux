@@ -1,5 +1,5 @@
-"""Key5GPU-64 Python bridge: ctypes binding to libkey5gpu64.so, 64-bit color math,
-shelf-packing GPU glyph/icon atlas, and 64-bit (16-bit/channel RGBA) PNG encoder."""
+"""Key5GPU-64 Python bridge: ctypes binding to libkey5gpu64.so (Vulkan + SIMD C11 engine),
+64-bit color math, shelf-packing GPU glyph/icon atlas, and 64-bit (16-bit/channel RGBA) PNG encoder."""
 
 from __future__ import annotations
 
@@ -104,6 +104,7 @@ def load_key5gpu64_lib() -> ctypes.CDLL:
             "-fPIC",
             "-shared",
             "-pthread",
+            f"-I{gpu_dir}",
             str(c_src),
             "-o",
             str(out_so),
@@ -284,11 +285,12 @@ class _ShelfAtlas:
 class GpuCanvas64:
     """Immediate-mode 64-bit GPU/SIMD command recorder compatible with Key5Linux UI views."""
 
-    def __init__(self, width: int = 1280, height: int = 720, try_hw_gl: bool = True) -> None:
+    def __init__(self, width: int = 1280, height: int = 720, try_hw: bool = True) -> None:
+        """try_hw: attempt the hardware Vulkan backend before falling back to SIMD."""
         self.lib = load_key5gpu64_lib()
         self.width = width
         self.height = height
-        self.ctx = self.lib.key5_renderer_create(width, height, 1 if try_hw_gl else 0)
+        self.ctx = self.lib.key5_renderer_create(width, height, 1 if try_hw else 0)
         if not self.ctx:
             raise RuntimeError("Failed to initialize Key5GPU-64 renderer")
 

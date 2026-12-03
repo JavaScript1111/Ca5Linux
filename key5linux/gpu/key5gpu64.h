@@ -1,8 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
- * Key5GPU-64: Hardware OpenGL 3.3 Core (GL_RGBA16F 64-bit HDR) +
+ * Key5GPU-64: Hardware Vulkan (64-bit RGBA16 targets) +
  * Multi-threaded C11 SIMD Tile-Based 64-bit RGBA16 Desktop Compositor
- * for Key5Linux (Arch Linux).
+ * for Key5Linux (Arch Linux). Vulkan is the only GPU backend; when no
+ * Vulkan device is available the engine falls back to the SIMD backend.
  */
 #ifndef KEY5GPU64_H
 #define KEY5GPU64_H
@@ -60,10 +61,10 @@ void key5_renderer_update_atlas(
 );
 
 /*
- * Execute a frame in 64-bit RGBA16F (GPU) or 64-bit RGBA16 (SIMD Tile Engine).
- * - On HW OpenGL 3.3: renders into GL_RGBA16F FBO and resolves with IGN dithering
- *   to default framebuffer (FBO 0). If out_scanout_rgba8 or out_hdr_rgba16 are
- *   non-NULL, reads back the requested buffer as well.
+ * Execute a frame in 64-bit RGBA16 (GPU or SIMD Tile Engine).
+ * - On HW Vulkan: renders the wallpaper + instanced SDF UI into an RGBA16
+ *   target and resolves it with IGN dithering into an RGBA8 target; both are
+ *   read back into the caller buffers when non-NULL.
  * - On SIMD Tile Engine: renders all 64x64 tiles in parallel across worker pthreads
  *   in 64-bit RGBA16, writing out_scanout_rgba8 (dithered) and optional out_hdr_rgba16.
  */

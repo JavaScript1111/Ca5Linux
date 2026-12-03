@@ -1,6 +1,6 @@
 # Key5Linux (x86_64)
 
-**Key5Linux** — 64-битная операционная система на базе **Arch Linux** и ядра **Linux®**, оснащённая собственной графической оболочкой рабочего стола и набором встроенных приложений в стиле **ObsinOS** (**без использования LVGL**) с нативным движком рендеринга **`Key5GPU-64`** (аппаратное ускорение **OpenGL 3.3 Core** + **64-битный цвет `RGBA16F` / `RGBA16`**, 16 бит на канал × 4 канала).
+**Key5Linux** — 64-битная операционная система на базе **Arch Linux** и ядра **Linux®**, оснащённая собственной графической оболочкой рабочего стола и набором встроенных приложений в стиле **ObsinOS** (**без использования LVGL**) с нативным движком рендеринга **`Key5GPU-64`** (аппаратное ускорение **Vulkan** + **64-битный цвет `RGBA16`**, 16 бит на канал × 4 канала).
 
 Все оригинальные авторские права и лицензии **Linux** и **Arch Linux** полностью сохранены.
 
@@ -10,15 +10,15 @@
 
 Весь интерфейс рабочего стола и все приложения рендерятся через нативную C11-библиотеку [`key5linux/gpu/key5gpu64.c`](key5linux/gpu/key5gpu64.c) (`libkey5gpu64.so`, компиляция `-O3 -msse4.1 -ftree-vectorize -pthread`), заменяющую медленный CPU-рендеринг `pygame`/`Pillow`:
 
-- **64-битный цвет (`64 bits per pixel`)**: каждый пиксель представлен 4×16-битными каналами (`GL_RGBA16F` / `GL_RGBA16` на GPU и `uint16_t[4]` `0..65535` на канал в тайловом буфере), включая 64-битную интерполяцию обоев, вертикальных градиентов, альфа-смешивания и сглаженных SDF-границ, с дизерингом **IGN (Interleaved Gradient Noise)** при выводе на 8-битные мониторы и прямой выгрузкой в честный **64-битный PNG** (`16-bit/channel RGBA`, `--screenshot64`).
-- **Аппаратный GPU-конвейер на Arch Linux**: динамическая привязка **OpenGL 3.3 Core** (`libGL.so.1` / `libOpenGL.so.0` / `libEGL.so.1` поверх драйверов `mesa`, `amdgpu`, `radeon`, `intel`, `nouveau`, `virtio-gpu`) с рендерингом всего кадра за **1 инстансированный вызов `glDrawArraysInstanced`** (GLSL 330 SDF Uber-Shader) в 64-битный `GL_RGBA16F` FBO без копирования пикселей через CPU.
-- **Многопоточный TBDR SIMD-движок (fallback / headless / CI)**: пул потоков `pthread` с тайлами `64×64` в L1-кэше (`32 КБ` на тайл), отсечением перекрытых тайлов (**TBDR Opaque Occlusion Culling**) и пакетной 64-битной заливкой (`uint64_t`) внутренних полос.
+- **64-битный цвет (`64 bits per pixel`)**: каждый пиксель представлен 4×16-битными каналами (`VK_FORMAT_R16G16B16A16_UNORM` на GPU и `uint16_t[4]` `0..65535` на канал в тайловом буфере), включая 64-битную интерполяцию обоев, вертикальных градиентов, альфа-смешивания и сглаженных SDF-границ, с дизерингом **IGN (Interleaved Gradient Noise)** при выводе на 8-битные мониторы и прямой выгрузкой в честный **64-битный PNG** (`16-bit/channel RGBA`, `--screenshot64`).
+- **Аппаратный GPU-конвейер на Arch Linux — Vulkan (единственный GPU-бэкенд)**: динамическая загрузка `libvulkan.so.1` (`vulkan-icd-loader` + драйверы `vulkan-radeon` / `vulkan-intel` / `vulkan-virtio` / `vulkan-swrast` из `mesa`) с рендерингом всего кадра UI за **1 инстансированный вызов `vkCmdDraw`** (SPIR-V SDF Uber-Shader, инстансы читаются напрямую из SSBO) в 64-битную цель `VK_FORMAT_R16G16B16A16_UNORM` с последующим resolve-проходом и IGN-дизерингом в RGBA8. Шейдеры — в [`key5linux/gpu/shaders/`](key5linux/gpu/shaders), прекомпилированный SPIR-V — в [`key5linux/gpu/key5gpu64_spirv.h`](key5linux/gpu/key5gpu64_spirv.h).
+- **Многопоточный TBDR SIMD-движок (fallback при отсутствии Vulkan)**: пул потоков `pthread` с тайлами `64×64` в L1-кэше (`32 КБ` на тайл), отсечением перекрытых тайлов (**TBDR Opaque Occlusion Culling**) и пакетной 64-битной заливкой (`uint64_t`) внутренних полос.
 
 ---
 
 ## Возможности Key5Linux
 
-- **Основа Arch Linux (`x86_64`)**: полноценное окружение Arch Linux с `systemd`, `pacman`, `NetworkManager`, `iwd`, `dhcpcd`, `linux-firmware`, полным стеком GPU-драйверов (`mesa`, `libglvnd`, `vulkan-intel`, `vulkan-radeon`, `vulkan-virtio`, `xf86-video-*`) и компилятором `gcc`.
+- **Основа Arch Linux (`x86_64`)**: полноценное окружение Arch Linux с `systemd`, `pacman`, `NetworkManager`, `iwd`, `dhcpcd`, `linux-firmware`, полным стеком GPU-драйверов (`mesa`, `libglvnd`, `vulkan-icd-loader`, `vulkan-intel`, `vulkan-radeon`, `vulkan-virtio`, `vulkan-swrast`, `xf86-video-*`) и компилятором `gcc`.
 - **Интернет как в Arch Linux через кнопку из ObsinOS**: кнопка сети в правом трее панели задач открывает окно **`Arch Linux Network`** с авто-подключением проводного Ethernet (`Auto DHCP`), сканированием точек доступа (`Scan Wi-Fi` через `nmcli` / `iwctl`), подключением к сетям WPA2/WPA3 и проверкой DNS + TLS HTTPS (`Test Internet`).
 - **Рабочий стол полностью в стиле ObsinOS (без LVGL)**:
   - Перемещаемые окна с градиентным заголовком, сворачиванием (`_`), полноэкранным режимом (`[]` с кнопкой `+` сверху по центру для возврата) и плавной анимацией открытия.

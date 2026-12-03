@@ -18,6 +18,7 @@ import pygame
 from key5linux.desktop import OS_NAME
 from key5linux.desktop.apps import CalculatorApp, CCompilerApp, FilesApp, NotepadApp, SnakeApp, TerminalApp
 from key5linux.desktop.c_subset import c_subset_compile, gcc_compile_and_run
+from key5linux.desktop.gpu64 import GpuCanvas64
 from key5linux.desktop.shell import Key5DesktopShell
 from key5linux.desktop.system_bridge import WifiNetwork
 from key5linux.desktop.theme import PALETTES, THEME_NAMES, USER_APP_SPECS
@@ -115,6 +116,40 @@ class Key5LinuxDesktopTests(unittest.TestCase):
         # boot menu entries for stripped tools are removed
         self.assertIn("03-archiso-memtest86+", build_script)
         self.assertIn("archiso_pxe.cfg", build_script)
+
+    def test_vulkan_only_gpu_backend(self) -> None:
+        engine_src = (REPO_ROOT / "key5linux/gpu/key5gpu64.c").read_text(encoding="utf-8")
+        # The OpenGL backend is removed entirely; Vulkan is the only GPU path
+        self.assertNotIn("glDrawArraysInstanced", engine_src)
+        self.assertNotIn("libGL", engine_src)
+        self.assertNotIn("libEGL", engine_src)
+        self.assertIn("libvulkan.so.1", engine_src)
+        self.assertIn("vkCmdDraw", engine_src)
+
+        # SPIR-V shaders are committed and all GLSL sources exist
+        spirv = (REPO_ROOT / "key5linux/gpu/key5gpu64_spirv.h").read_text(encoding="utf-8")
+        self.assertIn("k_spv_ui_vert", spirv)
+        self.assertIn("k_spv_resolve_frag", spirv)
+        for shader in ("bg.vert", "bg.frag", "ui.vert", "ui.frag", "resolve.frag"):
+            self.assertTrue((REPO_ROOT / "key5linux/gpu/shaders" / shader).is_file())
+
+        # Runtime backend contract: Vulkan hardware path or SIMD fallback
+        canvas = GpuCanvas64(width=64, height=48, try_hw=True)
+        try:
+            name = canvas.backend_name
+            if canvas.is_hw_gpu:
+                self.assertIn("Vulkan", name)
+            else:
+                self.assertIn("SIMD", name)
+            canvas.begin_frame()
+            canvas.draw_box64(pygame.Rect(4, 4, 32, 24), top64=(3000, 30000, 60000, 65535), radius=2.0)
+            out8, out16 = canvas.finish_frame(need_scanout_rgba8=True, need_hdr_rgba16=True)
+            self.assertIsNotNone(out8)
+            self.assertIsNotNone(out16)
+            if os.environ.get("KEY5_REQUIRE_VULKAN") == "1":
+                self.assertTrue(canvas.is_hw_gpu, f"Vulkan backend required, got: {name}")
+        finally:
+            canvas.close()
 
     def test_no_lvgl_dependency(self) -> None:
         for py_file in (REPO_ROOT / "key5linux/desktop").glob("*.py"):
