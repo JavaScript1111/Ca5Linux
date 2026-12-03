@@ -870,6 +870,8 @@ static bool vk_supports_formats(Key5Renderer64* ctx) {
 
 static bool try_init_hw_vk(Key5Renderer64* ctx) {
     VkFns* k = &ctx->vk;
+    bool dbg = getenv("KEY5_VK_DEBUG") != NULL;
+    if (dbg) fprintf(stderr, "[key5gpu64] try_init_hw_vk enter\n");
 
     k->lib_vk = dlopen("libvulkan.so.1", RTLD_LAZY | RTLD_LOCAL);
     if (!k->lib_vk) k->lib_vk = dlopen("libvulkan.so", RTLD_LAZY | RTLD_LOCAL);
@@ -1128,6 +1130,7 @@ static bool try_init_hw_vk(Key5Renderer64* ctx) {
     if (!vk_make_pipelines(ctx)) VK_INIT_FAIL();
 
     ctx->hw_vk_ready = true;
+    if (dbg) fprintf(stderr, "[key5gpu64] Vulkan backend ready\n");
     {
         char trimmed[96];
         size_t n = strlen(ctx->dev_props.deviceName);

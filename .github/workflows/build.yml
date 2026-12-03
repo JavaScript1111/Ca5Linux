@@ -33,10 +33,32 @@ jobs:
           .venv-ci/bin/pip install --upgrade pip
           .venv-ci/bin/pip install pygame-ce Pillow
 
+      - name: Vulkan C engine probe
+        env:
+          KEY5_VK_DEBUG: "1"
+        run: |
+          make -C key5linux gpu-lib
+          cat > /tmp/vkprobe.c <<'EOF'
+          #include <stdio.h>
+          #include "key5gpu64.h"
+          int main(void) {
+              Key5Renderer64* r = key5_renderer_create(64, 48, 1);
+              printf("PROBE_BACKEND=%s\n", key5_renderer_backend_name(r));
+              printf("PROBE_HW=%d\n", key5_renderer_is_hw_gpu(r));
+              key5_renderer_destroy(r);
+              return 0;
+          }
+          EOF
+          gcc -std=c11 -I key5linux/gpu /tmp/vkprobe.c build/libkey5gpu64.so -o /tmp/vkprobe -ldl -lm
+          /tmp/vkprobe 2>&1 | while IFS= read -r line; do
+            printf '::notice::%s\n' "${line:0:200}"
+          done
+
       - name: Build Key5GPU-64 engine & run desktop regression tests
         env:
           # lavapipe (mesa-vulkan-drivers) exercises the real Vulkan backend in CI
           KEY5_REQUIRE_VULKAN: "1"
+          KEY5_VK_DEBUG: "1"
           GH_TOKEN: ${{ github.token }}
         run: |
           set +e
