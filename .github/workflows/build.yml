@@ -40,11 +40,39 @@ jobs:
           make -C key5linux gpu-lib
           cat > /tmp/vkprobe.c <<'EOF'
           #include <stdio.h>
+          #include <string.h>
           #include "key5gpu64.h"
           int main(void) {
               Key5Renderer64* r = key5_renderer_create(64, 48, 1);
               printf("PROBE_BACKEND=%s\n", key5_renderer_backend_name(r));
               printf("PROBE_HW=%d\n", key5_renderer_is_hw_gpu(r));
+
+              static uint16_t wp[64 * 48 * 4];
+              for (int i = 0; i < 64 * 48; ++i) {
+                  wp[i*4+0] = 65535; wp[i*4+1] = 0; wp[i*4+2] = 0; wp[i*4+3] = 65535;
+              }
+              key5_renderer_set_wallpaper64(r, wp, 64, 48);
+              printf("PROBE_HW_AFTER_WP=%d\n", key5_renderer_is_hw_gpu(r));
+
+              Key5Instance64 inst;
+              memset(&inst, 0, sizeof(inst));
+              inst.x = 8; inst.y = 8; inst.w = 48; inst.h = 32;
+              inst.clip_x1 = 0; inst.clip_y1 = 0; inst.clip_x2 = 64; inst.clip_y2 = 48;
+              inst.top_rgba[0] = 0; inst.top_rgba[1] = 0; inst.top_rgba[2] = 65535; inst.top_rgba[3] = 65535;
+              inst.bot_rgba[0] = 0; inst.bot_rgba[1] = 0; inst.bot_rgba[2] = 65535; inst.bot_rgba[3] = 65535;
+              inst.kind = 0;
+
+              static uint8_t out8[64 * 48 * 4];
+              static uint16_t out16[64 * 48 * 4];
+              key5_renderer_render(r, &inst, 1, out8, out16);
+              printf("PROBE_HW_AFTER_RENDER=%d\n", key5_renderer_is_hw_gpu(r));
+
+              int c = (24 * 64 + 32) * 4;
+              int k = (2 * 64 + 2) * 4;
+              printf("PROBE_CENTER16=(%u,%u,%u,%u)\n", out16[c], out16[c+1], out16[c+2], out16[c+3]);
+              printf("PROBE_CORNER16=(%u,%u,%u,%u)\n", out16[k], out16[k+1], out16[k+2], out16[k+3]);
+              printf("PROBE_CENTER8=(%u,%u,%u,%u)\n", out8[c], out8[c+1], out8[c+2], out8[c+3]);
+              printf("PROBE_CORNER8=(%u,%u,%u,%u)\n", out8[k], out8[k+1], out8[k+2], out8[k+3]);
               key5_renderer_destroy(r);
               return 0;
           }

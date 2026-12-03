@@ -624,6 +624,16 @@ static bool vk_make_pipelines(Key5Renderer64* ctx) {
     ms.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
     ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
 
+    VkPipelineDepthStencilStateCreateInfo ds;
+    memset(&ds, 0, sizeof(ds));
+    ds.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
+    ds.depthTestEnable = VK_FALSE;
+    ds.depthWriteEnable = VK_FALSE;
+    ds.depthBoundsTestEnable = VK_FALSE;
+    ds.stencilTestEnable = VK_FALSE;
+    ds.minDepthBounds = 0.0f;
+    ds.maxDepthBounds = 1.0f;
+
     VkPipelineColorBlendAttachmentState blend_att;
     memset(&blend_att, 0, sizeof(blend_att));
     blend_att.blendEnable = VK_TRUE;
@@ -659,6 +669,7 @@ static bool vk_make_pipelines(Key5Renderer64* ctx) {
     gi.pViewportState = &vs;
     gi.pRasterizationState = &rs;
     gi.pMultisampleState = &ms;
+    gi.pDepthStencilState = &ds;
     gi.pColorBlendState = &cb;
     gi.layout = ctx->pipe_layout;
     gi.renderPass = ctx->rp_main;
