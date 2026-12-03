@@ -1,0 +1,69 @@
+# Key5Linux (x86_64)
+
+**Key5Linux** — 64-битная операционная система на базе **Arch Linux** и ядра **Linux®**, оснащённая собственной графической оболочкой рабочего стола и набором встроенных приложений в стиле **ObsinOS** (**без использования LVGL**) с нативным движком рендеринга **`Key5GPU-64`** (аппаратное ускорение **OpenGL 3.3 Core** + **64-битный цвет `RGBA16F` / `RGBA16`**, 16 бит на канал × 4 канала).
+
+Все оригинальные авторские права и лицензии **Linux** и **Arch Linux** полностью сохранены.
+
+---
+
+## Графический движок `Key5GPU-64` (GPU + 64-битный цвет)
+
+Весь интерфейс рабочего стола и все приложения рендерятся через нативную C11-библиотеку [`key5linux/gpu/key5gpu64.c`](key5linux/gpu/key5gpu64.c) (`libkey5gpu64.so`, компиляция `-O3 -msse4.1 -ftree-vectorize -pthread`), заменяющую медленный CPU-рендеринг `pygame`/`Pillow`:
+
+- **64-битный цвет (`64 bits per pixel`)**: каждый пиксель представлен 4×16-битными каналами (`GL_RGBA16F` / `GL_RGBA16` на GPU и `uint16_t[4]` `0..65535` на канал в тайловом буфере), включая 64-битную интерполяцию обоев, вертикальных градиентов, альфа-смешивания и сглаженных SDF-границ, с дизерингом **IGN (Interleaved Gradient Noise)** при выводе на 8-битные мониторы и прямой выгрузкой в честный **64-битный PNG** (`16-bit/channel RGBA`, `--screenshot64`).
+- **Аппаратный GPU-конвейер на Arch Linux**: динамическая привязка **OpenGL 3.3 Core** (`libGL.so.1` / `libOpenGL.so.0` / `libEGL.so.1` поверх драйверов `mesa`, `amdgpu`, `radeon`, `intel`, `nouveau`, `virtio-gpu`) с рендерингом всего кадра за **1 инстансированный вызов `glDrawArraysInstanced`** (GLSL 330 SDF Uber-Shader) в 64-битный `GL_RGBA16F` FBO без копирования пикселей через CPU.
+- **Многопоточный TBDR SIMD-движок (fallback / headless / CI)**: пул потоков `pthread` с тайлами `64×64` в L1-кэше (`32 КБ` на тайл), отсечением перекрытых тайлов (**TBDR Opaque Occlusion Culling**) и пакетной 64-битной заливкой (`uint64_t`) внутренних полос.
+
+---
+
+## Возможности Key5Linux
+
+- **Основа Arch Linux (`x86_64`)**: полноценное окружение Arch Linux с `systemd`, `pacman`, `NetworkManager`, `iwd`, `dhcpcd`, `linux-firmware`, полным стеком GPU-драйверов (`mesa`, `libglvnd`, `vulkan-intel`, `vulkan-radeon`, `vulkan-virtio`, `xf86-video-*`) и компилятором `gcc`.
+- **Интернет как в Arch Linux через кнопку из ObsinOS**: кнопка сети в правом трее панели задач открывает окно **`Arch Linux Network`** с авто-подключением проводного Ethernet (`Auto DHCP`), сканированием точек доступа (`Scan Wi-Fi` через `nmcli` / `iwctl`), подключением к сетям WPA2/WPA3 и проверкой DNS + TLS HTTPS (`Test Internet`).
+- **Рабочий стол полностью в стиле ObsinOS (без LVGL)**:
+  - Перемещаемые окна с градиентным заголовком, сворачиванием (`_`), полноэкранным режимом (`[]` с кнопкой `+` сверху по центру для возврата) и плавной анимацией открытия.
+  - Меню **Start (`Key5Linux`)** со списком приложений, управлением правами записи `Application root access...`, плитками **Live Tiles**, блокировкой, перезагрузкой и выключением.
+  - **Control Center**, системный трей (`Дата/Время`, `BAT`, `SND ON/OFF`, кнопка сети `Ethernet / Wi-Fi`), контекстное меню ПКМ `Desktop shortcuts` и экран блокировки **`Key5Linux Locked`**.
+  - 4 цветовые темы из ObsinOS (`Dark`, `Green`, `Amber`, `Mono`), регулировка яркости и громкости, смена и сохранение 64-битных обоев на диск (`~/.config/key5linux`).
+- **8 встроенных приложений**:
+  1. **Files** — файловый менеджер (`~/Key5Files` + просмотр системных лицензий Linux/Arch) с сессионным переключателем прав на создание/редактирование/удаление.
+  2. **Notepad** — текстовый редактор с сохранением `NOTES.TXT`.
+  3. **Terminal** — терминал **Key5Linux**, поддерживающий команды `help`, `ver`, `gpu`, `copyrights`, `mem`, `disk`, `dir`, `type`, `save`, `theme`, `lock`, а также любые команды оболочки Arch Linux.
+  4. **Calculator** — калькулятор в фирменной палитре.
+  5. **Snake** — классическая «Змейка» (`42×25`) с управлением стрелками, `WASD`, кликом по полю и экранным D-pad.
+  6. **C Compiler** — встроенный безопасный интерпретатор подмножества C из ObsinOS **плюс** полноценная компиляция и запуск ISO C11 через системный `gcc` в Arch Linux.
+  7. **Settings** — системная сводка (версия `Key5Linux`, ядро Linux, статус `Key5GPU-64` и `64-bit RGBA16F`, ОЗУ, процессы/потоки, диск, копирайты Linux® и Arch Linux™) и настройки темы, звука, яркости и обоев.
+  8. **Browser** — текстово-графический HTTP/HTTPS-браузер с проверкой сертификатов TLS.
+
+---
+
+## Сборка через GitHub Actions (`.github/workflows/build.yml`) и локально
+
+Workflow [`.github/workflows/build.yml`](.github/workflows/build.yml) (адаптированный из `ObsinOS` под Arch Linux):
+1. Компилирует нативный движок `libkey5gpu64.so`, прогоняет тесты и генерирует 8-битное и **64-битное (`RGBA16`)** превью (`make -C key5linux gpu-lib test screenshot screenshot64`).
+2. Собирает загрузочные образы **`key5linux.iso`** и **`key5linux.img`** через `mkarchiso` в официальном контейнере `archlinux:latest` (со встроенным `/usr/lib/key5linux/libkey5gpu64.so` и GPU/сетевыми пакетами Arch Linux).
+3. Проверяет загрузку `key5linux.iso` в `QEMU` (`key5linux/tools/qemu_boot_smoke.sh`).
+4. Публикует артефакт **`key5linux-boot-images`** (`key5linux.iso`, `key5linux.img`, `key5linux-desktop-preview.png` и 64-битный `key5linux-desktop-64bit.png`).
+
+### Локальные команды
+
+```bash
+# Сборка libkey5gpu64.so, запуск тестов и генерация 64-битного PNG (16 бит/канал RGBA)
+make -C key5linux all
+
+# Сборка загрузочных key5linux.iso и key5linux.img (внутри контейнера Arch Linux)
+docker run --rm --privileged -v "$PWD:/workspace" -w /workspace archlinux:latest \
+  bash key5linux/tools/build_archiso.sh
+
+# Запуск в QEMU с ускорением VirtIO-GPU
+qemu-system-x86_64 -cdrom key5linux.iso -m 2048M -nic user,model=e1000 -vga virtio
+```
+
+---
+
+## Авторские права и лицензии (Linux® и Arch Linux™)
+
+Подробная информация приведена в файле [`COPYRIGHTS.md`](COPYRIGHTS.md):
+
+- **Linux® Kernel**: Copyright © 1991–2026 Linus Torvalds и участники разработки ядра Linux (`SPDX-License-Identifier: GPL-2.0 WITH Linux-syscall-note`). Оригинальные файлы ядра сохранены в корне репозитория: [`COPYING`](COPYING), [`CREDITS`](CREDITS), [`LICENSES/`](LICENSES/), [`MAINTAINERS`](MAINTAINERS), [`README`](README). Linux® является зарегистрированным товарным знаком Linus Torvalds.
+- **Arch Linux™**: Copyright © 2002–2026 Judd Vinet, Aaron Griffin, Levente Polyák и команда разработчиков Arch Linux (`archiso` — `GPL-3.0-or-later`; системные пакеты распространяются по своим оригинальным открытым лицензиям в `/usr/share/licenses/`).

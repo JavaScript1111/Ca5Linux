@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+export PYTHONPATH="/usr/lib/key5linux${PYTHONPATH:+:$PYTHONPATH}"
+export KEY5_GPU_LIB="${KEY5_GPU_LIB:-/usr/lib/key5linux/libkey5gpu64.so}"
+export KEY5_ASSETS_DIR="${KEY5_ASSETS_DIR:-/usr/share/key5linux/assets}"
+export KEY5_ALLOW_POWER_ACTIONS="${KEY5_ALLOW_POWER_ACTIONS:-1}"
+
+exec python3 -m key5linux.desktop.shell "$@"

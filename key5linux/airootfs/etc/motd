@@ -1,0 +1,6 @@
+Welcome to Key5Linux (x86_64)!
+  - Base OS: Arch Linux (Copyright (C) Judd Vinet, Aaron Griffin, Levente Polyak & contributors)
+  - Kernel:  Linux (Copyright (C) Linus Torvalds & contributors, GPL-2.0 WITH Linux-syscall-note)
+  - License details: /usr/share/licenses/key5linux/COPYRIGHTS.md
+
+Run 'key5linux-session' to start the graphical desktop if not already active.

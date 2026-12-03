@@ -265,7 +265,7 @@ config DEFAULT_INIT
 
 config DEFAULT_HOSTNAME
 	string "Default hostname"
-	default "(none)"
+	default "Key5Linux"
 	help
 	  This option determines the default system hostname before userspace
 	  calls sethostname(2). The kernel traditionally uses "(none)" here,

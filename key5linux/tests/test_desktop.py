@@ -1,0 +1,261 @@
+"""Automated regression tests for Key5Linux desktop, apps, branding, and preserved copyrights."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import shutil
+import struct
+import tempfile
+import unittest
+
+os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
+os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
+os.environ.setdefault("KEY5_HEADLESS_TEST", "1")
+
+import pygame
+
+from key5linux.desktop import OS_NAME
+from key5linux.desktop.apps import CalculatorApp, CCompilerApp, FilesApp, NotepadApp, SnakeApp, TerminalApp
+from key5linux.desktop.c_subset import c_subset_compile, gcc_compile_and_run
+from key5linux.desktop.shell import Key5DesktopShell
+from key5linux.desktop.system_bridge import WifiNetwork
+from key5linux.desktop.theme import PALETTES, THEME_NAMES, USER_APP_SPECS
+
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+class Key5LinuxDesktopTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        pygame.init()
+        cls.screen = pygame.display.set_mode((1280, 720))
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        pygame.quit()
+
+    def setUp(self) -> None:
+        self.tmp_dir = Path(tempfile.mkdtemp(prefix="key5_test_"))
+        os.environ["KEY5_CONFIG_DIR"] = str(self.tmp_dir / "cfg")
+        os.environ["KEY5_FILES_DIR"] = str(self.tmp_dir / "files")
+        self.shell = Key5DesktopShell(1280, 720, offscreen=True)
+
+    def tearDown(self) -> None:
+        shutil.rmtree(self.tmp_dir, ignore_errors=True)
+
+    def test_branding_and_preserved_copyrights(self) -> None:
+        self.assertEqual(OS_NAME, "Key5Linux")
+        os_rel = (REPO_ROOT / "key5linux/airootfs/usr/lib/os-release").read_text(encoding="utf-8")
+        self.assertIn('NAME="Key5Linux"', os_rel)
+        self.assertIn('PRETTY_NAME="Key5Linux"', os_rel)
+        self.assertIn("ID_LIKE=arch", os_rel)
+
+        hostname = (REPO_ROOT / "key5linux/airootfs/etc/hostname").read_text(encoding="utf-8").strip()
+        self.assertEqual(hostname, "Key5Linux")
+
+        # Verify Linux & Arch Linux copyright/license files remain intact
+        self.assertTrue((REPO_ROOT / "COPYING").is_file())
+        self.assertTrue((REPO_ROOT / "CREDITS").is_file())
+        self.assertTrue((REPO_ROOT / "LICENSES/preferred/GPL-2.0").is_file())
+        copyrights_doc = (REPO_ROOT / "COPYRIGHTS.md").read_text(encoding="utf-8")
+        self.assertIn("Linus Torvalds", copyrights_doc)
+        self.assertIn("Arch Linux", copyrights_doc)
+        self.assertIn("GPL-2.0", copyrights_doc)
+
+    def test_no_lvgl_dependency(self) -> None:
+        for py_file in (REPO_ROOT / "key5linux/desktop").glob("*.py"):
+            src = py_file.read_text(encoding="utf-8")
+            self.assertNotIn("import lvgl", src)
+
+    def test_themes_brightness_volume_and_wallpaper_persistence(self) -> None:
+        self.assertEqual(len(PALETTES), 4)
+        self.assertEqual(THEME_NAMES, ("Dark", "Green", "Amber", "Mono"))
+        for idx in range(4):
+            self.shell.select_theme(idx)
+            self.assertEqual(self.shell.config.theme, idx)
+        self.shell.set_brightness(12)
+        self.shell.set_volume(15)
+        self.assertTrue(self.shell.wallpaper.toggle_wallpaper(self.shell.palette.accent))
+
+        reloaded = Key5DesktopShell(1280, 720, offscreen=True)
+        self.assertEqual(reloaded.config.theme, 3)
+        self.assertEqual(reloaded.config.brightness, 12)
+        self.assertEqual(reloaded.config.volume, 15)
+        self.assertTrue(reloaded.config.custom_wallpaper)
+
+    def test_c_subset_and_gcc_compiler(self) -> None:
+        src = (
+            "#include <stdio.h>\n"
+            "int main(void) {\n"
+            "    int a = 6;\n"
+            "    int b = 7;\n"
+            '    printf("ans=%d\\n", a * b);\n'
+            "    return 0;\n"
+            "}\n"
+        )
+        ok, code, out = c_subset_compile(src)
+        self.assertTrue(ok)
+        self.assertEqual(code, 0)
+        self.assertEqual(out, "ans=42\n")
+
+        if shutil.which("gcc"):
+            g_ok, g_code, g_out = gcc_compile_and_run(src)
+            self.assertTrue(g_ok)
+            self.assertEqual(g_code, 0)
+            self.assertIn("ans=42", g_out)
+
+    def test_all_eight_apps_and_window_mechanics(self) -> None:
+        self.assertEqual(len(USER_APP_SPECS), 8)
+        for app_id, *_ in USER_APP_SPECS:
+            self.shell.open_app(app_id)
+            self.assertIn(app_id, self.shell.windows)
+            self.assertFalse(self.shell.windows[app_id].minimized)
+
+        # Fullscreen and '+' restore pill
+        self.shell.toggle_fullscreen_app("snake")
+        self.assertEqual(self.shell.fullscreen_app, "snake")
+        self.assertTrue(self.shell.windows["snake"].maximized)
+        plus_center = self.shell._fullscreen_restore_rect().center
+        self.shell.handle_event(pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=plus_center, button=1))
+        self.assertIsNone(self.shell.fullscreen_app)
+        self.assertFalse(self.shell.windows["snake"].maximized)
+
+        # Calculator arithmetic
+        calc = self.shell.app_views["calculator"]
+        assert isinstance(calc, CalculatorApp)
+        for k in ("1", "2", "+", "3", "0", "="):
+            calc.press(k)
+        self.assertEqual(calc.display, "42")
+
+        # Files root access gate
+        files = self.shell.app_views["files"]
+        assert isinstance(files, FilesApp)
+        files._on_new()
+        self.assertFalse(self.shell.files_root_granted)
+        self.assertTrue(files.editor.disabled)
+
+        self.shell._on_root_toggle(True)
+        files._on_new()
+        self.assertFalse(files.editor.disabled)
+        files.name_input.set_text("HELLO.TXT")
+        files.editor.set_text("Key5Linux file content")
+        files._on_save()
+        self.assertTrue((Path(os.environ["KEY5_FILES_DIR"]) / "HELLO.TXT").is_file())
+
+        # Notepad save
+        notepad = self.shell.app_views["notepad"]
+        assert isinstance(notepad, NotepadApp)
+        notepad.textarea.set_text("Saved from Key5Linux Notepad")
+        notepad._save()
+        self.assertIn("Key5Linux", (Path(os.environ["KEY5_FILES_DIR"]) / "NOTES.TXT").read_text(encoding="utf-8"))
+
+        # Terminal ver & copyrights
+        term = self.shell.app_views["terminal"]
+        assert isinstance(term, TerminalApp)
+        term.execute_command("ver")
+        term.execute_command("copyrights")
+        self.assertIn("Key5Linux", term.output.text)
+        self.assertIn("Arch Linux", term.output.text)
+        self.assertIn("Linus Torvalds", term.output.text)
+
+        # Snake step
+        snake = self.shell.app_views["snake"]
+        assert isinstance(snake, SnakeApp)
+        head_before = snake.cells[0]
+        snake.last_step -= 1.0
+        snake.tick(snake.last_step + 1.0)
+        self.assertNotEqual(snake.cells[0], head_before)
+
+        # C Compiler view
+        comp = self.shell.app_views["c_compiler"]
+        assert isinstance(comp, CCompilerApp)
+        comp.run_subset()
+        self.assertIn("Key5Linux", comp.output.text)
+
+        # Lock / unlock & full render pass across Start Menu, Control Center, and Modals
+        self.shell.start_menu_open = True
+        self.shell.cc_open = True
+        self.shell.net_modal.visible = True
+        self.shell.root_modal.visible = True
+        self.shell.render(self.screen, draw_custom_cursor=True)
+
+        self.shell.lock()
+        self.assertTrue(self.shell.locked)
+        self.shell.render(self.screen, draw_custom_cursor=True)
+        self.shell.handle_event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN, unicode="\r"))
+        self.assertFalse(self.shell.locked)
+
+    def test_obsinos_network_button_and_arch_controls(self) -> None:
+        self.assertFalse(self.shell.net_modal.visible)
+        net_btn_center = self.shell._tray_net_rect().center
+        self.shell.handle_event(pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=net_btn_center, button=1))
+        self.assertTrue(self.shell.net_modal.visible)
+
+        # Populate scanned Arch Wi-Fi list and click the first row
+        self.shell.wifi_networks = [
+            WifiNetwork(ssid="Key5_Arch_5G", signal=92, security="WPA2", in_use=True),
+            WifiNetwork(ssid="Office_Guest", signal=64, security="OPEN", in_use=False),
+        ]
+        first_row = (self.shell.net_modal.rect.x + 50, self.shell.net_modal.rect.y + 146)
+        self.shell.handle_event(pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=first_row, button=1))
+        self.assertEqual(self.shell.net_ssid_input.text, "Key5_Arch_5G")
+        self.assertTrue(self.shell.net_pass_input.focused)
+
+        # Type WPA2 password into masked input
+        for ch in "secret123":
+            self.shell.handle_event(pygame.event.Event(pygame.KEYDOWN, key=ord(ch), unicode=ch))
+        self.assertEqual(self.shell.net_pass_input.text, "secret123")
+        self.assertTrue(self.shell.net_pass_input.password)
+        self.shell.render(self.screen, draw_custom_cursor=True)
+
+    def test_key5gpu64_renderer_and_64bit_rgba16_precision(self) -> None:
+        self.assertIn("Key5GPU-64", self.shell.gpu_canvas.backend_name)
+        self.assertIn("64-bit", self.shell.gpu_canvas.backend_name)
+
+        # Verify true 16-bit-per-channel (0..65535) sub-8-bit precision in native C11 tile buffer
+        self.shell.gpu_canvas.begin_frame()
+        # Draw a smooth 64-bit gradient box from r16=1000 to r16=3000 across 100 vertical rows
+        self.shell.gpu_canvas.draw_box64(
+            pygame.Rect(10, 10, 80, 100),
+            top64=(1000, 20000, 40000, 65535),
+            bot64=(3000, 20000, 40000, 65535),
+            radius=0.0,
+        )
+        _, out16 = self.shell.gpu_canvas.finish_frame(need_scanout_rgba8=False, need_hdr_rgba16=True)
+        self.assertIsNotNone(out16)
+        assert out16 is not None
+        self.assertEqual(len(out16), 1280 * 720 * 8)
+
+        # Sample rows y=20..30 at x=40: values must step smoothly in 16-bit (not quantized to multiples of 257!)
+        r16_samples = []
+        for y in range(20, 35):
+            off = (y * 1280 + 40) * 8
+            r16, g16, b16, a16 = struct.unpack_from("<HHHH", out16, off)
+            r16_samples.append(r16)
+            self.assertEqual(g16, 20000)
+            self.assertEqual(b16, 40000)
+            self.assertEqual(a16, 65535)
+        self.assertEqual(r16_samples, sorted(r16_samples))
+        self.assertTrue(any(v % 257 != 0 for v in r16_samples))
+
+        # Verify Terminal 'gpu' command reports Key5GPU-64 and 64-bit color
+        self.shell.open_app("terminal")
+        term = self.shell.app_views["terminal"]
+        assert isinstance(term, TerminalApp)
+        term.execute_command("gpu")
+        self.assertIn("Key5GPU-64", term.output.text)
+        self.assertIn("64-bit", term.output.text)
+
+        # Verify standards-compliant 64-bit PNG (16-bit/channel RGBA, color_type=6) export
+        png64_path = self.tmp_dir / "desktop64.png"
+        self.shell.save_screenshot64(str(png64_path), draw_custom_cursor=True)
+        hdr = png64_path.read_bytes()[:33]
+        self.assertEqual(hdr[:8], b"\x89PNG\r\n\x1a\n")
+        w, h, bit_depth, color_type, *_ = struct.unpack(">IIBBBBB", hdr[16:29])
+        self.assertEqual((w, h, bit_depth, color_type), (1280, 720, 16, 6))
+
+
+if __name__ == "__main__":
+    unittest.main()

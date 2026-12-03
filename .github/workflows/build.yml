@@ -1,0 +1,50 @@
+name: Build Key5Linux ISO
+
+on:
+  push:
+    branches: [ main, master, 'arena/**' ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install host test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential python3 python3-venv qemu-system-x86
+          python3 -m venv .venv-ci
+          .venv-ci/bin/pip install --upgrade pip
+          .venv-ci/bin/pip install pygame-ce Pillow
+
+      - name: Build Key5GPU-64 engine & run desktop regression tests
+        run: |
+          make -C key5linux PYTHON="$PWD/.venv-ci/bin/python" gpu-lib test screenshot screenshot64
+
+      - name: Build Key5Linux bootable images on Arch Linux
+        run: |
+          docker run --rm --privileged \
+            -v "$PWD:/workspace" \
+            -w /workspace \
+            archlinux:latest \
+            bash key5linux/tools/build_archiso.sh
+
+      - name: Verify Key5Linux boots in QEMU
+        run: |
+          bash key5linux/tools/qemu_boot_smoke.sh key5linux.iso
+
+      - name: Upload bootable images & 64-bit preview
+        uses: actions/upload-artifact@v4
+        with:
+          name: key5linux-boot-images
+          path: |
+            key5linux.iso
+            key5linux.img
+            build/key5linux-desktop-preview.png
+            build/key5linux-desktop-64bit.png
