@@ -42,7 +42,7 @@ text = re.sub(r'^iso_application=.*$', 'iso_application="Key5Linux Live/Rescue O
 # zstd instead of xz for the squashfs rootfs: several times faster image
 # creation (and faster runtime decompression) at a modest size increase.
 text = re.sub(r"^airootfs_image_tool_options=.*$",
-              "airootfs_image_tool_options=('-comp' 'zstd' '-Xcompression-level' '15' '-b' '1M')",
+              "airootfs_image_tool_options=('-comp' 'zstd' '-Xcompression-level' '12' '-b' '1M')",
               text, flags=re.M)
 
 # Drop file_permissions entries for stripped releng helper files

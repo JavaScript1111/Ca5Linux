@@ -24,9 +24,9 @@ jobs:
 
       - name: Install test dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y python3-venv
-          python3 -m venv .venv-ci
+          sudo apt-get update -o Acquire::Retries=5 -o Acquire::http::Timeout=30
+          command -v gcc >/dev/null 2>&1 || sudo apt-get install -y gcc
+          python3 -m venv .venv-ci 2>/dev/null || { sudo apt-get install -y python3-venv; python3 -m venv .venv-ci; }
           .venv-ci/bin/pip install --upgrade pip
           .venv-ci/bin/pip install pygame-ce Pillow
 
@@ -46,9 +46,10 @@ jobs:
 
       - name: Install host build & test dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential python3 python3-venv qemu-system-x86
-          python3 -m venv .venv-ci
+          sudo apt-get update -o Acquire::Retries=5 -o Acquire::http::Timeout=30
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 seabios ipxe-qemu
+          command -v gcc >/dev/null 2>&1 || sudo apt-get install -y gcc
+          python3 -m venv .venv-ci 2>/dev/null || { sudo apt-get install -y python3-venv; python3 -m venv .venv-ci; }
           .venv-ci/bin/pip install --upgrade pip
           .venv-ci/bin/pip install pygame-ce Pillow
 
