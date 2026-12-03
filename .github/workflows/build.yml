@@ -16,8 +16,6 @@ jobs:
   desktop-tests:
     name: Desktop & Key5GPU-64 regression tests
     runs-on: ubuntu-latest
-    permissions:
-      pull-requests: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
@@ -33,7 +31,7 @@ jobs:
           .venv-ci/bin/pip install --upgrade pip
           .venv-ci/bin/pip install pygame-ce Pillow
 
-      - name: Vulkan C engine probe
+      - name: Vulkan engine probe (C-level, lavapipe)
         run: |
           make -C key5linux gpu-lib
           cat > /tmp/vkprobe.c <<'EOF'
@@ -142,7 +140,7 @@ jobs:
           }
           EOF
           gcc -std=c11 -I key5linux/gpu /tmp/vkprobe.c build/libkey5gpu64.so -o /tmp/vkprobe -ldl -lm
-          /tmp/vkprobe 2>&1 | tee /tmp/vkprobe.out | while IFS= read -r line; do
+          /tmp/vkprobe 2>&1 | while IFS= read -r line; do
             printf '::notice::%s\n' "${line:0:200}"
           done
 
@@ -150,8 +148,6 @@ jobs:
         env:
           # lavapipe (mesa-vulkan-drivers) exercises the real Vulkan backend in CI
           KEY5_REQUIRE_VULKAN: "1"
-          KEY5_VK_DEBUG: "1"
-          GH_TOKEN: ${{ github.token }}
         run: |
           set +e
           make -C key5linux PYTHON="$PWD/.venv-ci/bin/python" gpu-lib test 2>&1 | tee /tmp/key5-test.log
@@ -161,23 +157,6 @@ jobs:
               | sort | uniq -c | while read -r cnt msg; do
                 printf '::error::%s (count: %s)\n' "${msg:0:200}" "$cnt"
               done
-            {
-              echo '## Test failure diagnostics (temporary)'
-              echo '### Vulkan engine probe'
-              echo '```'
-              cat /tmp/vkprobe.out 2>/dev/null || echo "probe did not run"
-              echo '```'
-              echo '### Vulkan environment'
-              echo '```'
-              ldconfig -p | grep -i vulkan || echo "no vulkan libs"
-              ls -la /usr/share/vulkan/icd.d/ 2>/dev/null || echo "no icd dir"
-              echo '```'
-              echo '### Test log (tail)'
-              echo '```'
-              tail -n 120 /tmp/key5-test.log
-              echo '```'
-            } > /tmp/key5-diagnostics.md
-            gh pr comment 1 --body-file /tmp/key5-diagnostics.md || true
             exit 1
           fi
 
@@ -194,7 +173,7 @@ jobs:
       - name: Install host build & test dependencies
         run: |
           sudo apt-get update -o Acquire::Retries=5 -o Acquire::http::Timeout=30
-          sudo apt-get install -y --no-install-recommends qemu-system-x86 seabios ipxe-qemu
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 seabios ipxe-qemu mesa-vulkan-drivers libvulkan1
           command -v gcc >/dev/null 2>&1 || sudo apt-get install -y gcc
           python3 -m venv .venv-ci 2>/dev/null || { sudo apt-get install -y python3-venv; python3 -m venv .venv-ci; }
           .venv-ci/bin/pip install --upgrade pip
