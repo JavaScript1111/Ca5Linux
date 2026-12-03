@@ -47,10 +47,19 @@ class Key5LinuxDesktopTests(unittest.TestCase):
 
     def test_branding_and_preserved_copyrights(self) -> None:
         self.assertEqual(OS_NAME, "Key5Linux")
-        os_rel = (REPO_ROOT / "key5linux/airootfs/usr/lib/os-release").read_text(encoding="utf-8")
+        os_rel = (REPO_ROOT / "key5linux/airootfs/usr/share/key5linux/distro/os-release").read_text(encoding="utf-8")
         self.assertIn('NAME="Key5Linux"', os_rel)
         self.assertIn('PRETTY_NAME="Key5Linux"', os_rel)
         self.assertIn("ID_LIKE=arch", os_rel)
+        lsb_rel = (REPO_ROOT / "key5linux/airootfs/usr/share/key5linux/distro/lsb-release").read_text(encoding="utf-8")
+        self.assertIn('DISTRIB_ID="Key5Linux"', lsb_rel)
+        self.assertFalse((REPO_ROOT / "key5linux/airootfs/usr/lib/os-release").exists())
+        self.assertFalse((REPO_ROOT / "key5linux/airootfs/etc/lsb-release").exists())
+
+        branding_hook = (REPO_ROOT / "key5linux/airootfs/etc/pacman.d/hooks/99-key5linux-branding.hook").read_text(encoding="utf-8")
+        self.assertIn("Target = filesystem", branding_hook)
+        self.assertIn("Target = lsb-release", branding_hook)
+        self.assertIn("When = PostTransaction", branding_hook)
 
         hostname = (REPO_ROOT / "key5linux/airootfs/etc/hostname").read_text(encoding="utf-8").strip()
         self.assertEqual(hostname, "Key5Linux")

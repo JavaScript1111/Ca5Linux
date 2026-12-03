@@ -42,6 +42,7 @@ text = re.sub(r'^iso_application=.*$', 'iso_application="Key5Linux Live/Rescue O
 perms_block = (
     '  ["/usr/bin/key5linux-desktop"]="0:0:755"\n'
     '  ["/usr/bin/key5linux-session"]="0:0:755"\n'
+    '  ["/usr/lib/key5linux/apply-branding.sh"]="0:0:755"\n'
     '  ["/usr/lib/key5linux/libkey5gpu64.so"]="0:0:755"\n'
     '  ["/root/.xinitrc"]="0:0:755"\n'
 )
@@ -67,7 +68,6 @@ sort -u -o "${PROFILE_DIR}/packages.x86_64" "${PROFILE_DIR}/packages.x86_64"
 
 echo "[5/7] Installing Key5Linux desktop suite, assets, and Linux/Arch copyright files into airootfs..."
 cp -a "${REPO_ROOT}/key5linux/airootfs/." "${PROFILE_DIR}/airootfs/"
-ln -sf ../usr/lib/os-release "${PROFILE_DIR}/airootfs/etc/os-release"
 
 mkdir -p "${PROFILE_DIR}/airootfs/usr/lib/key5linux/key5linux"
 cp -a "${REPO_ROOT}/key5linux/__init__.py" "${PROFILE_DIR}/airootfs/usr/lib/key5linux/key5linux/"
