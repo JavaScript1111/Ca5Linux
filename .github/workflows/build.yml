@@ -34,8 +34,6 @@ jobs:
           .venv-ci/bin/pip install pygame-ce Pillow
 
       - name: Vulkan C engine probe
-        env:
-          KEY5_VK_DEBUG: "1"
         run: |
           make -C key5linux gpu-lib
           cat > /tmp/vkprobe.c <<'EOF'
@@ -127,7 +125,7 @@ jobs:
           }
           EOF
           gcc -std=c11 -I key5linux/gpu /tmp/vkprobe.c build/libkey5gpu64.so -o /tmp/vkprobe -ldl -lm
-          /tmp/vkprobe 2>&1 | while IFS= read -r line; do
+          /tmp/vkprobe 2>&1 | tee /tmp/vkprobe.out | while IFS= read -r line; do
             printf '::notice::%s\n' "${line:0:200}"
           done
 
@@ -148,6 +146,10 @@ jobs:
               done
             {
               echo '## Test failure diagnostics (temporary)'
+              echo '### Vulkan engine probe'
+              echo '```'
+              cat /tmp/vkprobe.out 2>/dev/null || echo "probe did not run"
+              echo '```'
               echo '### Vulkan environment'
               echo '```'
               ldconfig -p | grep -i vulkan || echo "no vulkan libs"
