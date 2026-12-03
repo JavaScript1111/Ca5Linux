@@ -46,6 +46,12 @@ typedef struct {
 } TileBin;
 
 /* --- Vulkan function table, loaded dynamically from libvulkan.so.1 --- */
+#define VK_INIT_FAIL() do { \
+    fprintf(stderr, "[key5gpu64] Vulkan init failed at %s:%d\n", __func__, __LINE__); \
+    return false; \
+} while (0)
+
+
 typedef struct {
     void* lib_vk;
     PFN_vkGetInstanceProcAddr gpa;
@@ -210,21 +216,34 @@ static double now_ms_monotonic(void) {
 /* ================= Vulkan hardware backend (64-bit) ================= */
 /* ==================================================================== */
 
-#define VK_LOAD_INST(field, name)                                  \
-    do {                                                           \
-        ctx->vk.field = (PFN_##name)ctx->vk.gpa(NULL, #name);      \
-        if (!ctx->vk.field) return false;                          \
+/* vkCreateInstance is the only truly global command; every other
+ * instance-level command must be resolved through the created instance
+ * (a NULL instance yields NULL from the loader). */
+#define VK_LOAD_GLOBAL(field, name)                                  \
+    do {                                                             \
+        ctx->vk.field = (PFN_##name)ctx->vk.gpa(NULL, #name);        \
+        if (!ctx->vk.field) {                                        \
+            fprintf(stderr, "[key5gpu64] Vulkan: missing global %s\n", #name); \
+            VK_INIT_FAIL();                                          \
+        }                                                            \
     } while (0)
 
-#define VK_INIT_FAIL() do { \
-    fprintf(stderr, "[key5gpu64] Vulkan init failed at %s:%d\n", __func__, __LINE__); \
-    return false; \
-} while (0)
+#define VK_LOAD_INSTANCE(field, name)                                \
+    do {                                                             \
+        ctx->vk.field = (PFN_##name)ctx->vk.gpa(ctx->instance, #name); \
+        if (!ctx->vk.field) {                                        \
+            fprintf(stderr, "[key5gpu64] Vulkan: missing instance fn %s\n", #name); \
+            VK_INIT_FAIL();                                          \
+        }                                                            \
+    } while (0)
 
 #define VK_LOAD_DEV(field, name)                                              \
     do {                                                                      \
         ctx->vk.field = (PFN_##name)ctx->vk.vkGetDeviceProcAddr(ctx->dev, #name); \
-        if (!ctx->vk.field) return false;                                     \
+        if (!ctx->vk.field) {                                                 \
+            fprintf(stderr, "[key5gpu64] Vulkan: missing device fn %s\n", #name); \
+            VK_INIT_FAIL();                                                   \
+        }                                                                     \
     } while (0)
 
 static uint32_t vk_find_mem_type(const Key5Renderer64* ctx, uint32_t type_bits, VkMemoryPropertyFlags props) {
@@ -851,8 +870,14 @@ static void vk_teardown(Key5Renderer64* ctx) {
     if (ctx->cmd) { k->vkFreeCommandBuffers(ctx->dev, ctx->pool, 1, &ctx->cmd); ctx->cmd = VK_NULL_HANDLE; }
     if (ctx->cmd_upload) { k->vkFreeCommandBuffers(ctx->dev, ctx->pool, 1, &ctx->cmd_upload); ctx->cmd_upload = VK_NULL_HANDLE; }
     if (ctx->pool) { k->vkDestroyCommandPool(ctx->dev, ctx->pool, NULL); ctx->pool = VK_NULL_HANDLE; }
-    if (ctx->dev && k->vkDestroyDevice) { k->vkDestroyDevice(ctx->dev, NULL); ctx->dev = VK_NULL_HANDLE; }
-    if (ctx->instance && k->vkDestroyInstance) { k->vkDestroyInstance(ctx->instance, NULL); ctx->instance = VK_NULL_HANDLE; }
+    if (ctx->dev && k->vkDestroyDevice) {
+        k->vkDestroyDevice(ctx->dev, NULL);
+        ctx->dev = VK_NULL_HANDLE;
+    }
+    if (ctx->instance && k->vkDestroyInstance) {
+        k->vkDestroyInstance(ctx->instance, NULL);
+        ctx->instance = VK_NULL_HANDLE;
+    }
     if (ctx->vk.lib_vk) { dlclose(ctx->vk.lib_vk); ctx->vk.lib_vk = NULL; }
     ctx->hw_vk_ready = false;
 }
@@ -879,16 +904,7 @@ static bool try_init_hw_vk(Key5Renderer64* ctx) {
     k->gpa = (PFN_vkGetInstanceProcAddr)dlsym(k->lib_vk, "vkGetInstanceProcAddr");
     if (!k->gpa) VK_INIT_FAIL();
 
-    VK_LOAD_INST(vkCreateInstance, vkCreateInstance);
-    VK_LOAD_INST(vkEnumeratePhysicalDevices, vkEnumeratePhysicalDevices);
-    VK_LOAD_INST(vkGetPhysicalDeviceProperties, vkGetPhysicalDeviceProperties);
-    VK_LOAD_INST(vkGetPhysicalDeviceQueueFamilyProperties, vkGetPhysicalDeviceQueueFamilyProperties);
-    VK_LOAD_INST(vkGetPhysicalDeviceMemoryProperties, vkGetPhysicalDeviceMemoryProperties);
-    VK_LOAD_INST(vkGetPhysicalDeviceFormatProperties, vkGetPhysicalDeviceFormatProperties);
-    VK_LOAD_INST(vkCreateDevice, vkCreateDevice);
-    VK_LOAD_INST(vkGetDeviceProcAddr, vkGetDeviceProcAddr);
-    VK_LOAD_INST(vkDestroyDevice, vkDestroyDevice);
-    VK_LOAD_INST(vkDestroyInstance, vkDestroyInstance);
+    VK_LOAD_GLOBAL(vkCreateInstance, vkCreateInstance);
 
     VkApplicationInfo app;
     memset(&app, 0, sizeof(app));
@@ -902,6 +918,16 @@ static bool try_init_hw_vk(Key5Renderer64* ctx) {
     ii.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
     ii.pApplicationInfo = &app;
     if (k->vkCreateInstance(&ii, NULL, &ctx->instance) != VK_SUCCESS) VK_INIT_FAIL();
+
+    VK_LOAD_INSTANCE(vkEnumeratePhysicalDevices, vkEnumeratePhysicalDevices);
+    VK_LOAD_INSTANCE(vkGetPhysicalDeviceProperties, vkGetPhysicalDeviceProperties);
+    VK_LOAD_INSTANCE(vkGetPhysicalDeviceQueueFamilyProperties, vkGetPhysicalDeviceQueueFamilyProperties);
+    VK_LOAD_INSTANCE(vkGetPhysicalDeviceMemoryProperties, vkGetPhysicalDeviceMemoryProperties);
+    VK_LOAD_INSTANCE(vkGetPhysicalDeviceFormatProperties, vkGetPhysicalDeviceFormatProperties);
+    VK_LOAD_INSTANCE(vkCreateDevice, vkCreateDevice);
+    VK_LOAD_INSTANCE(vkGetDeviceProcAddr, vkGetDeviceProcAddr);
+    VK_LOAD_INSTANCE(vkDestroyDevice, vkDestroyDevice);
+    VK_LOAD_INSTANCE(vkDestroyInstance, vkDestroyInstance);
 
     uint32_t n_dev = 0;
     if (k->vkEnumeratePhysicalDevices(ctx->instance, &n_dev, NULL) != VK_SUCCESS || n_dev == 0) VK_INIT_FAIL();
