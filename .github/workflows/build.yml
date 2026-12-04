@@ -264,6 +264,52 @@ jobs:
               print(f"::warning::ROOTFS {path} = {sz / 1024 / 1024:.0f} MB")
           print(f"::warning::ROOTFS total = {rootfs_mb:.0f} MB uncompressed")
           PY
+      - name: Toolchain smoke test (chroot-compile real C in the built rootfs)
+        run: |
+          set -euo pipefail
+          if ! command -v unsquashfs >/dev/null 2>&1 || ! command -v bsdtar >/dev/null 2>&1; then
+            sudo apt-get update -q
+            sudo apt-get install -y --no-install-recommends squashfs-tools libarchive-tools
+          fi
+          SFS_PATH="$(bsdtar -tf key5linux.iso | grep -m1 'airootfs\.sfs$')"
+          test -n "${SFS_PATH}"
+          sudo rm -rf /tmp/k5-rootfs /tmp/k5-isoextract
+          mkdir -p /tmp/k5-isoextract
+          bsdtar -x -f key5linux.iso -C /tmp/k5-isoextract "${SFS_PATH}"
+          sudo unsquashfs -q -d /tmp/k5-rootfs "/tmp/k5-isoextract/${SFS_PATH}"
+          # the exact environment the Key5Linux desktop compiles in
+          test -x /tmp/k5-rootfs/usr/bin/clang
+          test -x /tmp/k5-rootfs/usr/bin/ld.lld
+          test -f /tmp/k5-rootfs/usr/lib/clang/*/lib/linux/libclang_rt.builtins-x86_64.a
+          test -f /tmp/k5-rootfs/usr/lib/clang/*/lib/linux/clang_rt.crtbegin-x86_64.o
+          test ! -e /tmp/k5-rootfs/usr/bin/python  # trimmed: llvm-lit only
+          test ! -e /tmp/k5-rootfs/usr/bin/c-index-test
+          printf '#include <stdio.h>\nint main(void){printf("KEY5_TOOLCHAIN_OK\\n");return 0;}\n' \
+            | sudo tee /tmp/k5-rootfs/tmp/hello.c >/dev/null
+          sudo mount -t proc proc /tmp/k5-rootfs/proc
+          sudo mount --rbind /dev /tmp/k5-rootfs/dev
+          set +e
+          sudo chroot /tmp/k5-rootfs /usr/bin/clang -std=c11 -O3 -flto -fuse-ld=lld \
+            --rtlib=compiler-rt --unwindlib=libgcc /tmp/hello.c -o /tmp/hello-lto 2>/tmp/cc.err
+          rc=$?
+          set -e
+          if [ ${rc} -ne 0 ]; then
+            echo "::error::clang -O3 -flto -fuse-ld=lld --rtlib=compiler-rt failed in the built rootfs"
+            sudo cat /tmp/cc.err || true
+            sudo umount -l /tmp/k5-rootfs/proc /tmp/k5-rootfs/dev 2>/dev/null || true
+            exit 1
+          fi
+          OUT="$(sudo chroot /tmp/k5-rootfs /tmp/hello-lto)"
+          [ "${OUT}" = "KEY5_TOOLCHAIN_OK" ] || { echo "::error::LTO binary output was [${OUT}]"; exit 1; }
+          # default path a terminal user would type: plain "clang hello.c"
+          sudo chroot /tmp/k5-rootfs /usr/bin/clang /tmp/hello.c -o /tmp/hello-plain
+          OUT2="$(sudo chroot /tmp/k5-rootfs /tmp/hello-plain)"
+          [ "${OUT2}" = "KEY5_TOOLCHAIN_OK" ] || { echo "::error::plain clang output was [${OUT2}]"; exit 1; }
+          sudo umount -l /tmp/k5-rootfs/proc
+          sudo umount -l /tmp/k5-rootfs/dev 2>/dev/null || true
+          sudo rm -rf /tmp/k5-rootfs /tmp/k5-isoextract
+          echo "Toolchain smoke OK: clang+lld+compiler-rt compiles and runs inside the built rootfs"
+
       - name: Upload ISO & 64-bit previews
         uses: actions/upload-artifact@v7
         with:

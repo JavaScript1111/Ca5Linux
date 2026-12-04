@@ -47,7 +47,40 @@ line = (
     "usr/lib/girepository-1.0/* usr/share/gir-1.0/* usr/share/gtk-doc/* "
     "usr/share/vala/* "
     "usr/lib/python3*/test/* usr/lib/python3*/idlelib/* "
-    "usr/lib/python3*/turtledemo/* usr/lib/python3*/ensurepip/*\n"
+    "usr/lib/python3*/turtledemo/* usr/lib/python3*/ensurepip/* "
+    # Toolchain trim: the desktop only needs clang / clang++ / lld plus the
+    # compiler-rt builtins & crt objects for x86_64. Everything else the
+    # clang+llvm+gcc packages pull in - analysis tools (c-index-test,
+    # libclang.so, clang-format, scan-build), llvm test drivers (llc, opt,
+    # llvm-*, FileCheck, llvm-lit -> python), perl, gcc's cc1/cc1plus/lto1,
+    # 32-bit & sanitizer compiler-rt runtimes, cmake/LLVM headers - never
+    # runs on the live desktop and only burns ~380 MB. gcc's crt objects,
+    # libgcc.a and clang's own /usr/lib/clang/<ver>/include headers stay, so
+    # both "clang t.c" (default libgcc) and the desktop's
+    # --rtlib=compiler-rt link path keep working. CI chroot-compiles a real
+    # program from the built rootfs to guard this list.
+    "usr/bin/clang-* usr/bin/clang++-* usr/bin/c-index-test usr/bin/git-clang-format "
+    "usr/bin/scan-build* usr/bin/scan-view* "
+    "usr/bin/llvm-* !usr/bin/llvm-symbolizer* usr/bin/FileCheck usr/bin/count "
+    "usr/bin/not usr/bin/lit* usr/bin/llc usr/bin/lli* usr/bin/opt usr/bin/dsymutil "
+    "usr/bin/obj2yaml usr/bin/yaml2obj usr/bin/yaml-bench usr/bin/sancov usr/bin/sanstats "
+    "usr/bin/split-file usr/bin/verify-uselistorder usr/bin/bugpoint usr/bin/macho-dump "
+    "usr/bin/UnicodeNameMappingGenerator usr/bin/reduce-chunk-list usr/bin/modularize "
+    "usr/bin/pp-trace usr/lib/libclang.so* usr/share/clang/* usr/share/opt-viewer/* "
+    "usr/lib/cmake/* "
+    "usr/lib/clang/*/bin/* usr/lib/clang/*/lib/i386-pc-linux-gnu/* "
+    "usr/lib/clang/*/lib/linux/* "
+    "!usr/lib/clang/*/lib/linux/clang_rt.crt*-x86_64.o "
+    "!usr/lib/clang/*/lib/linux/libclang_rt.builtins-x86_64.a "
+    "usr/bin/gcc usr/bin/g++ usr/bin/c++ usr/bin/cpp usr/bin/gfortran* "
+    "usr/bin/gcc-[0-9]* usr/bin/g++-[0-9]* usr/bin/cpp-[0-9]* usr/bin/gcov* "
+    "usr/bin/lto-dump* usr/bin/gcc-ar* usr/bin/gcc-nm* usr/bin/gcc-ranlib* "
+    "usr/lib/gcc/*/cc1* usr/lib/gcc/*/f951 usr/lib/gcc/*/lto1 "
+    "usr/lib/gcc/*/lto-wrapper usr/lib/gcc/*/plugin/* "
+    "!usr/lib/gcc/*/crt* !usr/lib/gcc/*/libgcc.a "
+    "usr/bin/python* usr/lib/python3*/* usr/share/python* "
+    "usr/bin/perl* usr/lib/perl* usr/share/perl* usr/bin/pod* "
+    "usr/include/llvm* usr/include/clang/*\n"
 )
 if "NoExtract = usr/share/locale/*" not in text:
     text = text.replace("[options]\n", "[options]\n" + line, 1)
