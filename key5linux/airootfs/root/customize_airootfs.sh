@@ -7,7 +7,12 @@
 # semantics and line-length limits make long lists unreliable; this
 # script enforces the Key5Linux "only what THIS OS needs" contract
 # deterministically with plain rm globs.
-set -euo pipefail
+# NOTE: deliberately NOT set -e: a partially failed trim must not kill the
+# whole ISO build - the CI toolchain smoke verifies the outcomes on the
+# built rootfs and fails loudly there if something did not apply.
+set -u
+mark() { echo "::warning::CUSTOMIZE ${1}"; }
+mark "start (lean-OS trim entering chroot)"
 
 # --- Bluetooth: removed entirely (firmware + kernel stack).
 # Realtek BT cannot be separated from their WiFi firmware files - kept.
@@ -15,6 +20,7 @@ rm -f /usr/lib/firmware/intel/ibt-*
 rm -f /usr/lib/firmware/brcm/BCM*
 rm -f /usr/lib/firmware/mediatek/BT_RAM_CODE_* /usr/lib/firmware/mediatek/mt7925/BT_RAM_CODE_*
 rm -rf /usr/lib/modules/*/kernel/net/bluetooth /usr/lib/modules/*/kernel/drivers/bluetooth
+mark "bluetooth removed"
 
 # --- dead kernel subsystems for a 2020s desktop ---
 rm -rf /usr/lib/modules/*/kernel/drivers/infiniband \
@@ -29,6 +35,7 @@ rm -rf /usr/lib/modules/*/kernel/sound/isa \
        /usr/lib/modules/*/kernel/net/hamradio \
        /usr/lib/modules/*/kernel/net/can \
        /usr/lib/modules/*/kernel/net/nfc
+mark "dead kernel subsystems removed"
 
 # --- server / legacy firmware the desktop never touches ---
 rm -rf /usr/lib/firmware/qat_* /usr/lib/firmware/hfi1_* \
@@ -36,6 +43,7 @@ rm -rf /usr/lib/firmware/qat_* /usr/lib/firmware/hfi1_* \
        /usr/lib/firmware/bnx2 /usr/lib/firmware/bnx2x \
        /usr/lib/firmware/intel/qat /usr/lib/firmware/intel/catpt
 rm -f /usr/lib/firmware/intel/dsp_fw_* /usr/lib/firmware/intel/fw_sst_*
+mark "server/legacy firmware removed"
 
 # --- pre-2013 Intel WiFi firmware (Centrino era);
 # 3160/7260/7265/8265 and every ax/be (WiFi 6/6E/7) family stay ---
@@ -47,6 +55,7 @@ rm -f /usr/lib/firmware/iwlwifi-{100,1000,105,135,2000,2030,3945,4965,5000,5150,
 rm -rf /usr/lib/firmware/mediatek/mt7915* /usr/lib/firmware/mediatek/mt7916* \
        /usr/lib/firmware/mediatek/mt798* /usr/lib/firmware/mediatek/mt7996* \
        /usr/lib/firmware/mediatek/mt81* /usr/lib/firmware/mediatek/sof*
+mark "old wifi + mediatek router blobs removed"
 
 # --- C11/x86_64-only toolchain: gcc C++ headers, gdb's libcc1, and
 # clang's cross-architecture builtin headers (arm/riscv/s390/ppc/
@@ -54,6 +63,7 @@ rm -rf /usr/lib/firmware/mediatek/mt7915* /usr/lib/firmware/mediatek/mt7916* \
 rm -rf /usr/include/c++
 rm -f /usr/lib/gcc/*/libcc1*
 rm -f /usr/lib/clang/*/include/{arm_*,arm64_*,riscv_*,s390*,ppc_*,hexagon*,larch*,lsx*,lasx*,velintr*,vecintr*,altivec*,hvx_*,msa.h,htmintr*,htmxlintr*,nvptx*,amdgpu*,amdhsa*,wasm_simd*,opencl-c*,hlsl*,cuda_wrappers*,ppc_wrappers*,zos_wrappers*,openmp_wrappers*,llvm_libc_wrappers*,llvm_offload_wrappers*,__clang_cuda_*,__clang_gpu_*,__clang_hip_*,__clang_spirv_*}
+mark "toolchain trimmed to C11/x86_64"
 
 # --- regenerate module metadata for the trimmed tree so modules.dep
 # does not reference removed .ko files ---
@@ -62,5 +72,6 @@ for kdir in /usr/lib/modules/*; do
     depmod -a "$(basename "${kdir}")" || echo "[key5linux] warn: depmod failed for ${kdir}" >&2
 done
 
+mark "done (depmod rerun included)"
 echo "[key5linux] lean-OS trim (customize_airootfs) applied"
 exit 0

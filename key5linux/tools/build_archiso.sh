@@ -25,6 +25,7 @@ OUT_DIR="/tmp/key5-archiso-out"
 rm -rf "${PROFILE_DIR}" "${WORK_DIR}" "${OUT_DIR}"
 mkdir -p "${OUT_DIR}"
 
+echo "::warning::BUILD_STAGE 2/7 start"
 echo "[2/7] Cloning upstream Arch Linux releng profile..."
 cp -a /usr/share/archiso/configs/releng "${PROFILE_DIR}"
 
@@ -109,6 +110,7 @@ if [ -n "${NE_LINE}" ]; then
     echo "::warning::PACMAN NoExtract (last 500): $(printf '%s' "${NE_LINE}" | rev | cut -c1-500 | rev)"
 fi
 
+echo "::warning::BUILD_STAGE 3/7 start"
 echo "[3/7] Applying Key5Linux identity while preserving Linux & Arch Linux copyrights..."
 python3 - "${PROFILE_DIR}/profiledef.sh" <<'PY'
 import pathlib, re, sys
@@ -178,6 +180,7 @@ for sub, prefix in (("syslinux", "APPEND "), ("grub", "linux ")):
 print("kernel cmdline tuned in: " + ", ".join(patched))
 PYTUNE
 
+echo "::warning::BUILD_STAGE 4/7 start"
 echo "[4/7] Composing minimal Key5Linux package set (base + desktop, no releng rescue toolset)..."
 rm -f "${PROFILE_DIR}/packages.x86_64"
 for pkg_list in packages.base.x86_64 packages.x86_64; do
@@ -194,6 +197,7 @@ for pkg_list in packages.base.x86_64 packages.x86_64; do
 done
 sort -u -o "${PROFILE_DIR}/packages.x86_64" "${PROFILE_DIR}/packages.x86_64"
 
+echo "::warning::BUILD_STAGE 5/7 start"
 echo "[5/7] Installing Key5Linux desktop suite, assets, and Linux/Arch copyright files into airootfs..."
 cp -a "${REPO_ROOT}/key5linux/airootfs/." "${PROFILE_DIR}/airootfs/"
 
@@ -346,8 +350,19 @@ for cfg_name, names in {
         cfg.write_text(drop_label_blocks(cfg.read_text(encoding="utf-8"), names), encoding="utf-8")
 PY
 
+echo "::warning::BUILD_STAGE 6/7 start"
 echo "[6/7] Running mkarchiso to build Key5Linux ISO..."
+# run mkarchiso with the error trap disabled for a moment so the rc is
+# always surfaced as an annotation (the stage where a build dies is then
+# visible through the API without fetching job logs)
+set +e
 mkarchiso -v -w "${WORK_DIR}" -o "${OUT_DIR}" "${PROFILE_DIR}"
+MK_RC=$?
+set -e
+echo "::warning::BUILD_STAGE 6/7 mkarchiso returned rc=${MK_RC}"
+if [ "${MK_RC}" -ne 0 ]; then
+    exit "${MK_RC}"
+fi
 
 BUILT_ISO="$(ls -1 "${OUT_DIR}"/key5linux-*.iso | head -n 1)"
 if [ -z "${BUILT_ISO}" ] || [ ! -f "${BUILT_ISO}" ]; then
