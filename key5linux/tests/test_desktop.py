@@ -155,7 +155,9 @@ class Key5LinuxDesktopTests(unittest.TestCase):
         _LIB.key5_shell_ccompiler_run_subset(self.shell)
         self.assertIn("Key5Linux", _LIB.key5_shell_ccompiler_output(self.shell).decode())
 
-    def test_c_subset_and_gcc_compiler(self) -> None:
+    def test_c_subset_and_native_compiler(self) -> None:
+        shell_src = (REPO_ROOT / "key5linux" / "desktop" / "key5shell.c").read_text(encoding="utf-8")
+        self.assertIn("/usr/bin/clang", shell_src)  # single-target Clang is the in-OS compiler
         _LIB.key5_shell_ccompiler_run_subset(self.shell)
         self.assertIn("Key5Linux", _LIB.key5_shell_ccompiler_output(self.shell).decode())
         _LIB.key5_shell_ccompiler_run_gcc(self.shell)
@@ -278,7 +280,7 @@ class Key5LinuxDesktopTests(unittest.TestCase):
 
         names = package_names(base_pkgs) | package_names(desktop_pkgs)
         for required in ("base", "linux", "mkinitcpio", "mkinitcpio-archiso",
-                         "syslinux", "zsh", "networkmanager", "gcc", "sdl2"):
+                         "syslinux", "zsh", "networkmanager", "gcc-libs", "sdl2"):
             self.assertIn(required, names)
         for required in ("linux-firmware-intel", "linux-firmware-amdgpu",
                          "linux-firmware-radeon", "linux-firmware-nvidia",
@@ -291,8 +293,11 @@ class Key5LinuxDesktopTests(unittest.TestCase):
                      "edk2-shell", "nbd", "nfs-utils", "mkinitcpio-nfs-utils", "openssh",
                      "modemmanager", "open-vm-tools", "virtualbox-guest-utils-nox", "gpm",
                      "linux-firmware", "linux-firmware-atheros", "linux-firmware-other",
-                     # the desktop is native C now: no python in the OS image
-                     "python", "python-pygame", "python-pillow"):
+                     # the desktop is native C now: no python in the OS image;
+                     # single-target Clang replaces gcc, vendored fonts replace
+                     # the distro font packages
+                     "python", "python-pygame", "python-pillow",
+                     "gcc", "ttf-montserrat", "ttf-dejavu"):
             self.assertNotIn(junk, names)
 
         build_script = (REPO_ROOT / "key5linux" / "tools" / "build_archiso.sh").read_text(encoding="utf-8")
@@ -301,6 +306,9 @@ class Key5LinuxDesktopTests(unittest.TestCase):
         self.assertIn("'-comp' 'zstd'", build_script)
         self.assertIn('COMPRESSION="zstd"', build_script)
         self.assertIn("NoExtract = usr/share/locale/*", build_script)
+        # single-target Clang toolchain baked in by CI (X86-only LLVM + LLD)
+        self.assertIn("clang-min", build_script)
+        self.assertIn("usr/bin/clang", build_script)
         self.assertIn("archiso syslinux mtools dosfstools xorriso squashfs-tools python gcc", build_script)
         self.assertNotIn("edk2-ovmf", build_script)
 

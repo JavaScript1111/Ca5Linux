@@ -54,7 +54,7 @@ static const char* const k_app_ids[SH_APP_COUNT] = {
 };
 static const char* const k_app_titles[SH_APP_COUNT] = {
     "Files", "Notepad - ~/Key5Files/NOTES.TXT", "Terminal", "Calculator",
-    "Snake", "C Compiler (safe subset + Arch GCC)", "Settings",
+    "Snake", "C Compiler (safe subset + Clang)", "Settings",
     "Browser (HTTP/HTTPS preview)",
 };
 static const float k_app_x[SH_APP_COUNT] = {38, 120, 180, 320, 170, 120, 220, 48};
@@ -1016,7 +1016,7 @@ static void sh_open_app_by_index(Key5Shell* sh, int idx) {
                 "    puts(\"Hello from Key5Linux on Arch Linux!\");\n"
                 "    return 0;\n}\n");
             snprintf(d->cc_out, sizeof(d->cc_out),
-                     "Press Run for the safe C subset interpreter, or Compile & Run (GCC) for native Arch Linux GCC.");
+                     "Press Run for the safe C subset interpreter, or Compile & Run (Clang) for the native single-target LLVM compiler (-O3 -flto, lld).");
             break;
         case SH_APP_BROWSER:
             sh_input_set(&d->url_in, "https://archlinux.org/");
@@ -1224,7 +1224,7 @@ static void sh_draw_window(AppSlot* slot, Key5Shell* sh, Canvas* c) {
         sh_draw_text(fs, c, src, cx + 14, cy + 14, 12, pal->text, 1, 0, 65535);
         d->b_new.x = cx + 12; d->b_new.y = cy + 216; /* reuse slot for Run */
         sh_button_init(&d->b_new, cx + 12, cy + 216, 118, 30, "Run", 0x2B5B44, 0x1E4030, 6);
-        sh_button_init(&d->b_del, cx + 138, cy + 216, 166, 30, "Compile & Run (GCC)", 0x315A9B, 0x234477, 6);
+        sh_button_init(&d->b_del, cx + 138, cy + 216, 166, 30, "Compile & Run (Clang)", 0x315A9B, 0x234477, 6);
         sh_button_draw(&d->b_new, fs, c, pal);
         sh_button_draw(&d->b_del, fs, c, pal);
         sh_draw_box(c, cx + 8, cy + 254, cw - 16, ch - 266, pal->surface2, pal->surface2, 6, 1, pal->border, 65535);
@@ -1891,10 +1891,20 @@ static int sh_cc_gcc(const char* src, char* out, size_t cap) {
     if (!f) { close(fd); return 0; }
     fputs(src, f);
     fclose(f);
-    char cmd[SH_PATH_MAX + 128];
-    snprintf(cmd, sizeof(cmd), "gcc -std=c11 -O2 %s -o %s 2>&1 && %s 2>&1; rm -f %s %s", cfile, bin, bin, cfile, bin);
+    /* Minimal single-target Clang ships in the ISO (X86-only LLVM + LLD +
+     * compiler-rt builtins); gcc remains a fallback for development hosts. */
+    char cmd[SH_PATH_MAX + 192];
+    if (access("/usr/bin/clang", X_OK) == 0) {
+        snprintf(cmd, sizeof(cmd),
+                 "clang -std=c11 -O3 -flto --rtlib=compiler-rt --unwindlib=libgcc %s -o %s 2>&1 && %s 2>&1; rm -f %s %s",
+                 cfile, bin, bin, cfile, bin);
+    } else {
+        snprintf(cmd, sizeof(cmd),
+                 "gcc -std=c11 -O2 %s -o %s 2>&1 && %s 2>&1; rm -f %s %s",
+                 cfile, bin, bin, cfile, bin);
+    }
     FILE* p = popen(cmd, "r");
-    if (!p) { unlink(cfile); snprintf(out, cap, "Error: gcc failed to spawn"); return 0; }
+    if (!p) { unlink(cfile); snprintf(out, cap, "Error: compiler failed to spawn"); return 0; }
     size_t n = fread(out, 1, cap - 1, p);
     out[n] = 0;
     pclose(p);
