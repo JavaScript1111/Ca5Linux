@@ -211,14 +211,20 @@ jobs:
       - name: ISO rootfs size report
         continue-on-error: true # informational only
         run: |
-          if ! command -v unsquashfs >/dev/null 2>&1; then
+          if ! command -v unsquashfs >/dev/null 2>&1 || ! command -v bsdtar >/dev/null 2>&1; then
             sudo apt-get update -q
-            sudo apt-get install -y --no-install-recommends squashfs-tools
+            sudo apt-get install -y --no-install-recommends squashfs-tools libarchive-tools
           fi
-          sudo mkdir -p /mnt/key5iso
-          sudo mount -o loop,ro key5linux.iso /mnt/key5iso
-          unsquashfs -ll /mnt/key5iso/airootfs.sfs > /tmp/rootfs-listing.txt || true
-          sudo umount /mnt/key5iso
+          mkdir -p /tmp/isoextract
+          if bsdtar -x -f key5linux.iso -C /tmp/isoextract airootfs.sfs 2>/tmp/bsdtar.err; then
+            unsquashfs -ll /tmp/isoextract/airootfs.sfs > /tmp/rootfs-listing.txt 2>/tmp/unsq.err \
+              || echo "::warning::unsquashfs failed: $(head -c 180 /tmp/unsq.err)"
+          else
+            echo "::warning::bsdtar extract failed: $(head -c 180 /tmp/bsdtar.err)"
+          fi
+          sync
+          sha256sum key5linux.iso | cut -c1-24 | while read -r h; do echo "::notice::ISO sha256 (first 24): $h"; done
+          stat -c "ISO bytes: %s" key5linux.iso
           python3 - <<'PY'
           import os
           import re
@@ -226,26 +232,29 @@ jobs:
 
           totals = defaultdict(int)
           pat = re.compile(r"^\S+\s+\S+\s+(\d+)\s+\S+\s+\S+\s+(\S+)")
-          for line in open("/tmp/rootfs-listing.txt", errors="replace"):
+          try:
+              lines = open("/tmp/rootfs-listing.txt", errors="replace").read().splitlines()
+          except OSError:
+              lines = []
+          for line in lines:
               m = pat.match(line)
               if not m:
                   continue
               size, path = int(m.group(1)), m.group(2)
-              path = path.rsplit(" -> ", 1)[0].lstrip("/")
+              path = path.rsplit(" -> ", 1)[0].lstrip("/").removeprefix("squashfs-root/")
               top = "/".join(path.split("/")[:3])
               totals[top] += size
           rootfs_mb = sum(totals.values()) / 1024 / 1024
           top = sorted(totals.items(), key=lambda kv: -kv[1])[:12]
-          lines = []
-          for path, sz in top:
-              lines.append((path, sz))
+          if rootfs_mb < 1:
+              print("::warning::SIZE_REPORT_NO_MATCH, first lines: " + " | ".join(lines[:3]))
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as s:
               s.write("\n## ISO rootfs size breakdown\n\n")
               s.write(f"Total uncompressed rootfs: **{rootfs_mb:.0f} MB**\n\n")
               s.write("| Directory | Size |\n|---|---|\n")
               for path, sz in top:
                   s.write(f"| `{path}` | {sz / 1024 / 1024:.0f} MB |\n")
-          for path, sz in lines[:10]:
+          for path, sz in top[:10]:
               print(f"::warning::ROOTFS {path} = {sz / 1024 / 1024:.0f} MB")
           print(f"::warning::ROOTFS total = {rootfs_mb:.0f} MB uncompressed")
           PY
