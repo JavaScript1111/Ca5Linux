@@ -33,11 +33,24 @@ cp -a /usr/share/archiso/configs/releng "${PROFILE_DIR}"
 # suites - the live desktop never reads them. NoExtract patterns are evaluated
 # by pacman from last to first, so the negations below re-include the kept
 # locale directories. /usr/share/licenses is not touched (license rule).
-cat >> "${PROFILE_DIR}/pacman.conf" <<'EOF'
+# NOTE: the directive must live inside the [options] section - appending it at
+# EOF would drop it into the [extra] repo section where pacman ignores it.
+python3 - "${PROFILE_DIR}/pacman.conf" <<'PYINS'
+import pathlib
+import sys
 
-# Key5Linux ISO size trim (locales: en/ru/kk only, no man/doc, no python tests)
-NoExtract = usr/share/locale/* !usr/share/locale/C* !usr/share/locale/en* !usr/share/locale/ru* !usr/share/locale/kk* usr/share/man/* usr/share/doc/* usr/lib/python3*/test/* usr/lib/python3*/idlelib/* usr/lib/python3*/turtledemo/* usr/lib/python3*/ensurepip/*
-EOF
+path = pathlib.Path(sys.argv[1])
+text = path.read_text(encoding="utf-8")
+line = (
+    "NoExtract = usr/share/locale/* !usr/share/locale/C* !usr/share/locale/en* "
+    "!usr/share/locale/ru* !usr/share/locale/kk* usr/share/man/* usr/share/doc/* "
+    "usr/lib/python3*/test/* usr/lib/python3*/idlelib/* "
+    "usr/lib/python3*/turtledemo/* usr/lib/python3*/ensurepip/*\n"
+)
+if "NoExtract = usr/share/locale/*" not in text:
+    text = text.replace("[options]\n", "[options]\n" + line, 1)
+path.write_text(text, encoding="utf-8")
+PYINS
 
 echo "[3/7] Applying Key5Linux identity while preserving Linux & Arch Linux copyrights..."
 python3 - "${PROFILE_DIR}/profiledef.sh" <<'PY'
