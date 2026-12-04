@@ -203,6 +203,9 @@ jobs:
             -w /workspace \
             archlinux:latest \
             bash key5linux/tools/build_archiso.sh
+          # docker writes as root; hand ownership back so cache-save and the
+          # artifact upload (plain tar as the runner user) can read everything
+          sudo chown -R "$(id -u):$(id -g)" .cache/key5linux-pacman key5linux.iso build 2>/dev/null || true
 
       - name: Verify Key5Linux boots in QEMU
         run: |
@@ -216,11 +219,14 @@ jobs:
             sudo apt-get install -y --no-install-recommends squashfs-tools libarchive-tools
           fi
           mkdir -p /tmp/isoextract
-          if bsdtar -x -f key5linux.iso -C /tmp/isoextract airootfs.sfs 2>/tmp/bsdtar.err; then
-            unsquashfs -ll /tmp/isoextract/airootfs.sfs > /tmp/rootfs-listing.txt 2>/tmp/unsq.err \
+          SFS_PATH="$(bsdtar -tf key5linux.iso 2>/dev/null | grep -m1 'airootfs\.sfs$' || true)"
+          if [ -n "${SFS_PATH}" ]; then
+            bsdtar -x -f key5linux.iso -C /tmp/isoextract "${SFS_PATH}" 2>/tmp/bsdtar.err \
+              || echo "::warning::bsdtar extract failed: $(head -c 180 /tmp/bsdtar.err)"
+            unsquashfs -ll "/tmp/isoextract/${SFS_PATH}" > /tmp/rootfs-listing.txt 2>/tmp/unsq.err \
               || echo "::warning::unsquashfs failed: $(head -c 180 /tmp/unsq.err)"
           else
-            echo "::warning::bsdtar extract failed: $(head -c 180 /tmp/bsdtar.err)"
+            echo "::warning::no airootfs.sfs in ISO; contents: $(bsdtar -tf key5linux.iso 2>/dev/null | head -12 | tr '\n' ' ')"
           fi
           sync
           sha256sum key5linux.iso | cut -c1-24 | while read -r h; do echo "::notice::ISO sha256 (first 24): $h"; done
