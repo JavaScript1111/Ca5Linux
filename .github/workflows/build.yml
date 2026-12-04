@@ -277,38 +277,60 @@ jobs:
           mkdir -p /tmp/k5-isoextract
           bsdtar -x -f key5linux.iso -C /tmp/k5-isoextract "${SFS_PATH}"
           sudo unsquashfs -q -d /tmp/k5-rootfs "/tmp/k5-isoextract/${SFS_PATH}"
-          # the exact environment the Key5Linux desktop compiles in
-          test -x /tmp/k5-rootfs/usr/bin/clang
-          test -x /tmp/k5-rootfs/usr/bin/ld.lld
-          test -f /tmp/k5-rootfs/usr/lib/clang/*/lib/linux/libclang_rt.builtins-x86_64.a
-          test -f /tmp/k5-rootfs/usr/lib/clang/*/lib/linux/clang_rt.crtbegin-x86_64.o
-          test ! -e /tmp/k5-rootfs/usr/bin/python  # trimmed: llvm-lit only
-          test ! -e /tmp/k5-rootfs/usr/bin/c-index-test
+
+          # diagnostics: emitted as annotations so trim results are visible
+          # even through the API without fetching full logs
+          (
+            set +e
+            sudo find /tmp/k5-rootfs/usr/lib/clang -maxdepth 3 -exec du -sm {} + \
+              | sort -rn | head -8 \
+              | while read -r sz p; do echo "::warning::SMOKE_CLANGDIR ${p#/tmp/k5-rootfs}=${sz}MB"; done
+            sudo du -sm /tmp/k5-rootfs/usr/lib/clang /tmp/k5-rootfs/usr/lib/gcc \
+              | while read -r sz p; do echo "::warning::SMOKE_SIZE ${p#/tmp/k5-rootfs}=${sz}MB"; done
+            sudo find /tmp/k5-rootfs/usr/lib/clang -type f -size +2M -exec du -m {} + \
+              | sort -rn | head -6 \
+              | while read -r sz p; do echo "::warning::SMOKE_BIGFILE ${p#/tmp/k5-rootfs}=${sz}MB"; done
+            for f in /usr/bin/clang /usr/bin/ld.lld /usr/bin/python /usr/bin/gcc \
+                     /usr/bin/c-index-test /usr/bin/llc; do
+              if sudo test -e "/tmp/k5-rootfs${f}"; then
+                echo "::warning::SMOKE_PRESENT ${f}"
+              else
+                echo "::warning::SMOKE_ABSENT ${f}"
+              fi
+            done
+          )
+          fail() { echo "::error::TOOLCHAIN SMOKE: $1"; exit 1; }
+          sudo test -x /tmp/k5-rootfs/usr/bin/clang || fail "/usr/bin/clang missing from rootfs"
+          sudo test -x /tmp/k5-rootfs/usr/bin/ld.lld || fail "/usr/bin/ld.lld missing from rootfs"
+          sudo test ! -e /tmp/k5-rootfs/usr/bin/python || fail "python survived the NoExtract trim"
+          sudo test ! -e /tmp/k5-rootfs/usr/bin/c-index-test || fail "c-index-test survived the trim"
+          BUILTINS="$(sudo find /tmp/k5-rootfs/usr/lib/clang -name 'libclang_rt.builtins-x86_64.a' | head -n1)"
+          CRTBEGIN="$(sudo find /tmp/k5-rootfs/usr/lib/clang -name 'clang_rt.crtbegin-x86_64.o' | head -n1)"
+          [ -n "${BUILTINS}" ] || fail "libclang_rt.builtins-x86_64.a missing (NoExtract re-include broken)"
+          [ -n "${CRTBEGIN}" ] || fail "clang_rt.crtbegin-x86_64.o missing (NoExtract re-include broken)"
+
+          sudo mkdir -p /tmp/k5-rootfs/proc /tmp/k5-rootfs/dev /tmp/k5-rootfs/sys /tmp/k5-rootfs/run /tmp/k5-rootfs/tmp
           printf '#include <stdio.h>\nint main(void){printf("KEY5_TOOLCHAIN_OK\\n");return 0;}\n' \
             | sudo tee /tmp/k5-rootfs/tmp/hello.c >/dev/null
           sudo mount -t proc proc /tmp/k5-rootfs/proc
           sudo mount --rbind /dev /tmp/k5-rootfs/dev
-          set +e
-          sudo chroot /tmp/k5-rootfs /usr/bin/clang -std=c11 -O3 -flto -fuse-ld=lld \
-            --rtlib=compiler-rt --unwindlib=libgcc /tmp/hello.c -o /tmp/hello-lto 2>/tmp/cc.err
-          rc=$?
-          set -e
-          if [ ${rc} -ne 0 ]; then
-            echo "::error::clang -O3 -flto -fuse-ld=lld --rtlib=compiler-rt failed in the built rootfs"
-            sudo cat /tmp/cc.err || true
-            sudo umount -l /tmp/k5-rootfs/proc /tmp/k5-rootfs/dev 2>/dev/null || true
-            exit 1
+          if ! sudo chroot /tmp/k5-rootfs /usr/bin/clang -std=c11 -O3 -flto -fuse-ld=lld \
+               --rtlib=compiler-rt --unwindlib=libgcc /tmp/hello.c -o /tmp/hello-lto 2>/tmp/cc.err; then
+            sudo head -c 1200 /tmp/cc.err | while IFS= read -r l; do echo "::warning::CC_ERR ${l}"; done
+            fail "clang -O3 -flto -fuse-ld=lld --rtlib=compiler-rt failed in the built rootfs"
           fi
-          OUT="$(sudo chroot /tmp/k5-rootfs /tmp/hello-lto)"
-          [ "${OUT}" = "KEY5_TOOLCHAIN_OK" ] || { echo "::error::LTO binary output was [${OUT}]"; exit 1; }
-          # default path a terminal user would type: plain "clang hello.c"
-          sudo chroot /tmp/k5-rootfs /usr/bin/clang /tmp/hello.c -o /tmp/hello-plain
-          OUT2="$(sudo chroot /tmp/k5-rootfs /tmp/hello-plain)"
-          [ "${OUT2}" = "KEY5_TOOLCHAIN_OK" ] || { echo "::error::plain clang output was [${OUT2}]"; exit 1; }
-          sudo umount -l /tmp/k5-rootfs/proc
+          OUT="$(sudo chroot /tmp/k5-rootfs /tmp/hello-lto || true)"
+          [ "${OUT}" = "KEY5_TOOLCHAIN_OK" ] || fail "LTO binary output was [${OUT}]"
+          if ! sudo chroot /tmp/k5-rootfs /usr/bin/clang /tmp/hello.c -o /tmp/hello-plain 2>/tmp/cc2.err; then
+            sudo head -c 1200 /tmp/cc2.err | while IFS= read -r l; do echo "::warning::CC2_ERR ${l}"; done
+            fail "plain 'clang hello.c' (default libgcc path) failed"
+          fi
+          OUT2="$(sudo chroot /tmp/k5-rootfs /tmp/hello-plain || true)"
+          [ "${OUT2}" = "KEY5_TOOLCHAIN_OK" ] || fail "plain binary output was [${OUT2}]"
+          sudo umount -l /tmp/k5-rootfs/proc 2>/dev/null || true
           sudo umount -l /tmp/k5-rootfs/dev 2>/dev/null || true
-          sudo rm -rf /tmp/k5-rootfs /tmp/k5-isoextract
-          echo "Toolchain smoke OK: clang+lld+compiler-rt compiles and runs inside the built rootfs"
+          sudo rm -rf /tmp/k5-rootfs /tmp/k5-isoextract 2>/dev/null || true
+          echo "::warning::TOOLCHAIN SMOKE OK: clang+lld+compiler-rt compiles and runs inside the built rootfs"
 
       - name: Upload ISO & 64-bit previews
         uses: actions/upload-artifact@v7

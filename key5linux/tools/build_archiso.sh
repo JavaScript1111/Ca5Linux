@@ -87,6 +87,15 @@ if "NoExtract = usr/share/locale/*" not in text:
 path.write_text(text, encoding="utf-8")
 PYINS
 
+# Surface the effective NoExtract line in the CI annotations: it is the
+# single knob that keeps the toolchain lean and it is worth eyeballing.
+NE_LINE="$(grep -m1 '^NoExtract' "${PROFILE_DIR}/pacman.conf" || true)"
+if [ -n "${NE_LINE}" ]; then
+    echo "NoExtract trim (${#NE_LINE} chars): ${NE_LINE}"
+    echo "::warning::PACMAN NoExtract (first 500): $(printf '%s' "${NE_LINE}" | cut -c1-500)"
+    echo "::warning::PACMAN NoExtract (last 500): $(printf '%s' "${NE_LINE}" | rev | cut -c1-500 | rev)"
+fi
+
 echo "[3/7] Applying Key5Linux identity while preserving Linux & Arch Linux copyrights..."
 python3 - "${PROFILE_DIR}/profiledef.sh" <<'PY'
 import pathlib, re, sys
