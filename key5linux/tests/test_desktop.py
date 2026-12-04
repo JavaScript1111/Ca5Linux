@@ -280,11 +280,11 @@ class Key5LinuxDesktopTests(unittest.TestCase):
 
         names = package_names(base_pkgs) | package_names(desktop_pkgs)
         for required in ("base", "linux", "mkinitcpio", "mkinitcpio-archiso",
-                         "syslinux", "zsh", "networkmanager", "gcc-libs", "sdl2",
+                         "syslinux", "networkmanager", "gcc-libs", "sdl2",
                          "clang", "lld", "compiler-rt"):
             self.assertIn(required, names)
         for required in ("linux-firmware-intel", "linux-firmware-amdgpu",
-                         "linux-firmware-radeon", "linux-firmware-nvidia",
+                         "linux-firmware-nvidia",
                          "linux-firmware-realtek", "linux-firmware-broadcom",
                          "linux-firmware-mediatek", "linux-firmware-whence"):
             self.assertIn(required, names)
@@ -298,7 +298,10 @@ class Key5LinuxDesktopTests(unittest.TestCase):
                      # single-target Clang replaces gcc, vendored fonts replace
                      # the distro font packages
                      "python", "python-pygame", "python-pillow",
-                     "gcc", "ttf-montserrat", "ttf-dejavu"):
+                     "gcc", "ttf-montserrat", "ttf-dejavu",
+                     # lean-OS trims: legacy pre-GCN AMD (no Vulkan there),
+                     # Bluetooth entirely, and the Arch installer shell
+                     "linux-firmware-radeon", "zsh"):
             self.assertNotIn(junk, names)
 
         build_script = (REPO_ROOT / "key5linux" / "tools" / "build_archiso.sh").read_text(encoding="utf-8")
@@ -312,6 +315,17 @@ class Key5LinuxDesktopTests(unittest.TestCase):
         # boot speed: the EDD BIOS probe stalls early boot for tens of
         # seconds on large ISOs / firmware without ACPI tables
         self.assertIn("edd=off nowatchdog", build_script)
+        # lean-OS contract: Bluetooth fully removed (firmware + kernel
+        # stack), pre-2013 Intel WiFi firmware dropped, compiler trimmed to
+        # a C11/x86_64-only toolchain, root shell switched zsh -> bash
+        self.assertIn("usr/lib/firmware/intel/ibt-*", build_script)
+        self.assertIn("usr/lib/modules/*/kernel/net/bluetooth/*", build_script)
+        self.assertIn("usr/lib/firmware/iwlwifi-5000-*", build_script)
+        self.assertNotIn("usr/lib/firmware/iwlwifi-7260-*", build_script)
+        self.assertIn("usr/include/c++/*", build_script)
+        self.assertIn("usr/lib/gcc/*/libcc1*", build_script)
+        self.assertIn("usr/lib/clang/*/include/arm_*", build_script)
+        self.assertIn("s#:/root:/usr/bin/zsh#:/root:/bin/bash#", build_script)
 
     def test_no_lvgl_dependency(self) -> None:
         for path in (REPO_ROOT / "key5linux").rglob("*.c"):

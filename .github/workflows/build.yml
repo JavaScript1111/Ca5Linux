@@ -304,6 +304,13 @@ jobs:
           sudo test -x /tmp/k5-rootfs/usr/bin/ld.lld || fail "/usr/bin/ld.lld missing from rootfs"
           sudo test ! -e /tmp/k5-rootfs/usr/bin/python || fail "python survived the NoExtract trim"
           sudo test ! -e /tmp/k5-rootfs/usr/bin/c-index-test || fail "c-index-test survived the trim"
+          sudo test ! -e /tmp/k5-rootfs/usr/bin/zsh || fail "zsh survived the trim"
+          sudo grep -q '^root:x:0:0:root:/root:/bin/bash$' /tmp/k5-rootfs/etc/passwd \
+            || fail "root login shell is not /bin/bash"
+          sudo sh -c 'test ! -e /tmp/k5-rootfs/usr/lib/modules/*/kernel/net/bluetooth' \
+            || fail "bluetooth kernel modules survived the trim"
+          sudo sh -c 'test -e /tmp/k5-rootfs/usr/lib/firmware/iwlwifi-7260-*.ucode*' \
+            || fail "modern Intel WiFi firmware (7260) was cut too aggressively"
           BUILTINS="$(sudo find /tmp/k5-rootfs/usr/lib/clang -name 'libclang_rt.builtins*.a' -size +0 | head -n1)"
           CRTBEGIN="$(sudo find /tmp/k5-rootfs/usr/lib/clang -name 'clang_rt.crtbegin*' -size +0 | head -n1)"
           [ -n "${BUILTINS}" ] || fail "libclang_rt.builtins-x86_64.a missing (NoExtract re-include broken)"
