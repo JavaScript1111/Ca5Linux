@@ -11,6 +11,7 @@
 #include <dirent.h>
 #include <ctype.h>
 #include <math.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -103,7 +104,7 @@ typedef struct {
     FontFile sans, sans_bold, mono;
     int sans_ok, bold_ok, mono_ok;
     uint8_t atlas[SH_ATLAS_W * SH_ATLAS_H * 4];
-    int dirty_y0, dirty_y1, full_reupload;
+    int dirty_y0, dirty_y1, full_reupload, need_reset;
     int cur_x, cur_y, shelf_h;
     SizedFont sizes[16];
     int n_sizes;
@@ -239,7 +240,7 @@ static int sh_glyph_bake(FontStack* fs, SizedFont* sf, uint32_t cp) {
         fs->cur_y += fs->shelf_h + 2;
         fs->shelf_h = 0;
     }
-    if (fs->cur_y + cell_h > SH_ATLAS_H) return 0; /* atlas full */
+    if (fs->cur_y + cell_h > SH_ATLAS_H) { fs->need_reset = 1; return 0; } /* atlas full: rebuild */
 
     unsigned char* bmp = (unsigned char*)malloc((size_t)gw * (size_t)gh);
     if (bmp) {
@@ -512,18 +513,30 @@ static void sh_draw_text(FontStack* fs, Canvas* c, const char* utf8, float x, fl
                          float size, uint32_t hex, int mono, int bold, int alpha16) {
     SizedFont* sf = sh_sized_font(fs, size, mono, bold);
     if (!sf) return;
-    float cx = x;
+    /* Multi-line text with viewport clipping: only glyphs inside the canvas
+     * clip rect become instances, so long terminal/compiler/browser buffers
+     * cost nothing outside the visible area. */
+    float line_h = size * 1.28f;
+    float cx = x, cy = y;
     int i = 0; uint32_t cp; GlyphRect gr;
     uint16_t col[4];
     sh_hex64(hex, alpha16, col);
     while (sh_utf8_next(utf8, &i, &cp)) {
+        if (cp == '\r') continue;
+        if (cp == '\n') {
+            cx = x;
+            cy += line_h;
+            if (cy > c->clip_y2) break;
+            continue;
+        }
         if (!sh_glyph_get(fs, sf, cp, &gr)) break;
+        if (cy + line_h < c->clip_y1) { cx += gr.adv; continue; }
         float gw = (gr.x1 - gr.x0) * (float)SH_ATLAS_W;
         float gh = (gr.y1 - gr.y0) * (float)SH_ATLAS_H;
-        if (gw > 0.5f && gh > 0.5f && cx < c->clip_x2) {
+        if (gw > 0.5f && gh > 0.5f && cx < c->clip_x2 && cx + gr.adv > c->clip_x1) {
             Key5Instance64* in = sh_next_inst(c);
             if (!in) return;
-            in->x = cx; in->y = y + sf->ascent * 0.5f;
+            in->x = cx; in->y = cy + sf->ascent * 0.5f;
             in->w = gw; in->h = gh;
             in->uv_x1 = gr.x0; in->uv_y1 = gr.y0;
             in->uv_x2 = gr.x1; in->uv_y2 = gr.y1;
@@ -532,6 +545,15 @@ static void sh_draw_text(FontStack* fs, Canvas* c, const char* utf8, float x, fl
             in->kind = 2; in->flags = 1;
         }
         cx += gr.adv;
+        if (cx > c->clip_x2) {
+            /* rest of this line is clipped - skip to the next newline */
+            while (sh_utf8_next(utf8, &i, &cp)) {
+                if (cp == '\n') break;
+            }
+            cx = x;
+            cy += line_h;
+            if (cy > c->clip_y2) break;
+        }
     }
 }
 
@@ -558,11 +580,17 @@ static int sh_button_hit(const WButton* b, float px, float py) {
     return px >= b->x && px < b->x + b->w && py >= b->y && py < b->y + b->h;
 }
 static void sh_button_draw(const WButton* b, FontStack* fs, Canvas* c, const Pal* pal) {
-    sh_draw_box(c, b->x, b->y, b->w, b->h, b->top ? b->top : pal->surface3,
-                b->bot ? b->bot : pal->surface2, b->radius, 1, pal->border, 65535);
-    float tw = sh_text_width(fs, b->font_size, 0, b->bold, b->label);
+    /* Default = the Start button look: accent pill, bold dark text.
+     * Explicitly colored buttons (Close gray, Delete red, ...) keep theirs. */
+    int accent_btn = (b->top == 0);
+    uint32_t top = accent_btn ? pal->accent : b->top;
+    uint32_t bot = accent_btn ? pal->accent : b->bot;
+    float radius = b->radius > 0 ? b->radius : 8;
+    sh_draw_box(c, b->x, b->y, b->w, b->h, top, bot, radius, 1, pal->border, 65535);
+    int bold = b->bold || accent_btn;
+    float tw = sh_text_width(fs, b->font_size, 0, bold, b->label);
     sh_draw_text(fs, c, b->label, b->x + (b->w - tw) * 0.5f, b->y + (b->h - b->font_size) * 0.5f,
-                 b->font_size, pal->text, 0, b->bold, 65535);
+                 b->font_size, accent_btn ? 0x111114 : pal->text, 0, bold, 65535);
 }
 static void sh_slider_draw(const WSlider* s, FontStack* fs, Canvas* c, const Pal* pal) {
     sh_draw_box(c, s->x, s->y, s->w, s->h, pal->surface2, pal->surface2, 7, 1, pal->border, 65535);
@@ -647,6 +675,9 @@ typedef struct {
     /* files */
     char entries[64][128];
     long sizes[64];
+    int is_dir[64];
+    int root_mode;               /* real filesystem browsing, no guardrails */
+    char cwd[SH_PATH_MAX];       /* current directory in root mode */
     int n_entries, selected;
     WButton b_new, b_save, b_del;
     /* notepad */
@@ -722,7 +753,95 @@ struct Key5Shell {
     char battery_text[32];
     char clock_text[32];
     char term_query[512];
+
+    /* async shell jobs (compiler / curl / wifi scan): run on a worker thread
+     * so the desktop never freezes while waiting on a subprocess */
+    pthread_mutex_t job_mtx;
+    int job_state; /* 0 idle, 1 running, 2 done */
+    int job_target; /* 0 c-compiler, 1 terminal, 2 browser, 3 wifi */
+    char job_out[SH_TEXT_MAX];
 };
+
+/* --- async shell jobs ------------------------------------------------ */
+enum { SH_JOB_CC = 0, SH_JOB_TERM = 1, SH_JOB_BROWSER = 2, SH_JOB_WIFI = 3 };
+
+static void sh_term_append(AppData* d, const char* block);
+
+typedef struct { Key5Shell* sh; char cmd[1600]; } JobArg;
+
+static void* sh_job_thread(void* p) {
+    JobArg* a = (JobArg*)p;
+    char out[SH_TEXT_MAX];
+    out[0] = 0;
+    FILE* fp = popen(a->cmd, "r");
+    if (fp) {
+        size_t n = fread(out, 1, sizeof(out) - 1, fp);
+        out[n] = 0;
+        pclose(fp);
+    } else {
+        snprintf(out, sizeof(out), "Error: failed to spawn command");
+    }
+    Key5Shell* sh = a->sh;
+    pthread_mutex_lock(&sh->job_mtx);
+    snprintf(sh->job_out, sizeof(sh->job_out), "%s", out);
+    sh->job_state = 2;
+    pthread_mutex_unlock(&sh->job_mtx);
+    free(a);
+    return NULL;
+}
+
+static void sh_job_start(Key5Shell* sh, const char* cmd, int target) {
+    if (!sh || !cmd || !*cmd || sh->job_state == 1) return; /* one job at a time */
+    JobArg* a = (JobArg*)calloc(1, sizeof(*a));
+    if (!a) return;
+    a->sh = sh;
+    snprintf(a->cmd, sizeof(a->cmd), "%s", cmd);
+    pthread_mutex_lock(&sh->job_mtx);
+    sh->job_state = 1;
+    sh->job_target = target;
+    sh->job_out[0] = 0;
+    pthread_mutex_unlock(&sh->job_mtx);
+    pthread_t t;
+    if (pthread_create(&t, NULL, sh_job_thread, a) != 0) {
+        free(a);
+        sh->job_state = 0;
+    } else {
+        pthread_detach(t);
+    }
+}
+
+static void sh_job_deliver(Key5Shell* sh) {
+    if (sh->job_state != 2) return;
+    pthread_mutex_lock(&sh->job_mtx);
+    char out[SH_TEXT_MAX];
+    snprintf(out, sizeof(out), "%s", sh->job_out);
+    int target = sh->job_target;
+    sh->job_state = 0;
+    pthread_mutex_unlock(&sh->job_mtx);
+    AppSlot* cc = &sh->apps[SH_APP_CCOMPILER];
+    AppSlot* term = &sh->apps[SH_APP_TERMINAL];
+    AppSlot* br = &sh->apps[SH_APP_BROWSER];
+    switch (target) {
+    case SH_JOB_CC:
+        if (cc->app) snprintf(cc->d.cc_out, sizeof(cc->d.cc_out), "%s", out);
+        break;
+    case SH_JOB_TERM:
+        if (term->app) sh_term_append(&term->d, out);
+        break;
+    case SH_JOB_BROWSER:
+        if (br->app) {
+            snprintf(br->d.page, sizeof(br->d.page), "%s", out);
+            snprintf(br->d.status, sizeof(br->d.status), "Done (%zu bytes).", strlen(out));
+        }
+        break;
+    case SH_JOB_WIFI:
+        if (out[0]) key5_shell_set_wifi_networks(sh, out);
+        else snprintf(sh->wifi_list, sizeof(sh->wifi_list), "No wireless networks found (or nmcli missing).");
+        snprintf(sh->net_status, sizeof(sh->net_status), "Scan complete.");
+        break;
+    default: break;
+    }
+}
 
 /* --- system helpers --- */
 static void sh_poll_battery(Key5Shell* sh) {
@@ -755,22 +874,67 @@ static void sh_mkdir_p(const char* path) {
 static void sh_ensure_files_dir(void) { sh_mkdir_p(sh_files_dir()); }
 
 static int sh_files_refresh(AppData* d) {
-    sh_ensure_files_dir();
+    const char* base = d->root_mode ? d->cwd : sh_files_dir();
+    if (!d->root_mode) sh_ensure_files_dir();
     d->n_entries = 0;
-    DIR* dir = opendir(sh_files_dir());
+    d->selected = 0;
+    DIR* dir = opendir(base);
     if (!dir) return 0;
+    if (d->root_mode) {
+        /* row 0 is always the parent directory */
+        snprintf(d->entries[0], sizeof(d->entries[0]), "..");
+        d->is_dir[0] = 1;
+        d->sizes[0] = 0;
+        d->n_entries = 1;
+    }
     struct dirent* de;
     while ((de = readdir(dir)) && d->n_entries < 64) {
         if (de->d_name[0] == '.') continue;
-        snprintf(d->entries[d->n_entries], sizeof(d->entries[0]), "%s", de->d_name);
-        struct stat st;
+        int idx = d->n_entries;
+        snprintf(d->entries[idx], sizeof(d->entries[0]), "%s", de->d_name);
         char p[SH_PATH_MAX];
-        sh_dir_join(p, sizeof(p), sh_files_dir(), de->d_name);
-        d->sizes[d->n_entries] = stat(p, &st) == 0 ? (long)st.st_size : 0;
+        sh_dir_join(p, sizeof(p), base, de->d_name);
+        struct stat st;
+        if (stat(p, &st) == 0) {
+            d->is_dir[idx] = S_ISDIR(st.st_mode) ? 1 : 0;
+            d->sizes[idx] = (long)st.st_size;
+        } else {
+            d->is_dir[idx] = 0;
+            d->sizes[idx] = 0;
+        }
         d->n_entries++;
     }
     closedir(dir);
     return d->n_entries;
+}
+
+static void sh_files_enter_root(AppData* d) {
+    d->root_mode = 1;
+    snprintf(d->cwd, sizeof(d->cwd), "/");
+    sh_files_refresh(d);
+}
+
+/* click a directory row: really change directory (root mode only) */
+static void sh_files_enter(AppData* d, int row) {
+    if (!d->root_mode || row < 0 || row >= d->n_entries || !d->is_dir[row]) return;
+    if (!strcmp(d->entries[row], "..")) {
+        char* slash = strrchr(d->cwd, '/');
+        if (slash && slash != d->cwd) *slash = 0;
+        else snprintf(d->cwd, sizeof(d->cwd), "/");
+    } else {
+        size_t len = strlen(d->cwd);
+        if (len + strlen(d->entries[row]) + 2 >= sizeof(d->cwd)) return;
+        if (len && d->cwd[len - 1] != '/') snprintf(d->cwd + len, sizeof(d->cwd) - len, "/");
+        snprintf(d->cwd + strlen(d->cwd), sizeof(d->cwd) - strlen(d->cwd), "%s", d->entries[row]);
+    }
+    sh_files_refresh(d);
+}
+
+static void sh_files_write_at(const char* dirpath, const char* name, const char* text) {
+    char p[SH_PATH_MAX];
+    sh_dir_join(p, sizeof(p), dirpath, name);
+    FILE* f = fopen(p, "w");
+    if (f) { fputs(text, f); fclose(f); }
 }
 
 static void sh_files_write(const char* name, const char* text) {
@@ -949,21 +1113,13 @@ static void sh_term_execute(Key5Shell* sh, AppData* d, const char* raw_in) {
         sh_open_app_by_index(sh, SH_APP_CCOMPILER);
         sh_term_append_prompt(d, s); sh_term_append(d, "Opened C Compiler.");
     } else {
-        /* run as an Arch shell command */
+        /* run as an Arch shell command - async so the desktop keeps
+         * rendering while the subprocess works */
         sh_term_append_prompt(d, s);
+        sh_term_append(d, "(running...)\n");
         char full[900];
         snprintf(full, sizeof(full), "(cd %s && timeout 3 %s) 2>&1", sh_files_dir(), s);
-        FILE* p = popen(full, "r");
-        if (p) {
-            char out[2048] = "";
-            size_t n = fread(out, 1, 1500, p);
-            out[n] = 0;
-            pclose(p);
-            if (n) sh_term_append(d, out);
-            else sh_term_append(d, "(no output)");
-        } else {
-            sh_term_append(d, "Error: failed to spawn");
-        }
+        sh_job_start(sh, full, SH_JOB_TERM);
     }
 }
 
@@ -985,11 +1141,15 @@ static void sh_open_app_by_index(Key5Shell* sh, int idx) {
         AppData* d = &slot->d;
         switch (idx) {
         case SH_APP_FILES:
-            sh_button_init(&d->b_new, 0, 0, 96, 28, "New", 0x374151, 0x1F2937, 6);
-            sh_button_init(&d->b_save, 0, 0, 96, 28, "Save", 0x2B5B44, 0x1E4030, 6);
+            sh_button_init(&d->b_new, 0, 0, 96, 28, "New", 0, 0, 6);
+            sh_button_init(&d->b_save, 0, 0, 96, 28, "Save", 0, 0, 6);
             sh_button_init(&d->b_del, 0, 0, 96, 28, "Delete", 0x7A2E36, 0x521E24, 6);
-            sh_files_write("HELLO.TXT", "Key5Linux file content");
-            sh_files_refresh(d);
+            if (sh->files_root_granted) {
+                sh_files_enter_root(d);
+            } else {
+                sh_files_write("HELLO.TXT", "Key5Linux file content");
+                sh_files_refresh(d);
+            }
             break;
         case SH_APP_NOTEPAD:
             sh_input_set(&d->term_in, "");
@@ -1063,10 +1223,10 @@ Key5Shell* key5_shell_create(int width, int height, int try_hw) {
     sh->net_x = (sh->width - 448) * 0.5f; sh->net_y = (sh->height - 332) * 0.5f;
     sh->root_x = (sh->width - 430) * 0.5f; sh->root_y = (sh->height - 254) * 0.5f;
 
-    sh_button_init(&sh->net_dhcp, 0, 0, 98, 28, "Auto DHCP", 0x2B5B44, 0x1E4030, 6);
-    sh_button_init(&sh->net_scan, 0, 0, 98, 28, "Scan Wi-Fi", 0x383838, 0x252525, 6);
-    sh_button_init(&sh->net_test, 0, 0, 118, 28, "Test Internet", 0x315A9B, 0x234477, 6);
-    sh_button_init(&sh->net_close, 0, 0, 82, 28, "Close", 0x333333, 0x242424, 6);
+    sh_button_init(&sh->net_dhcp, 0, 0, 98, 28, "Auto DHCP", 0, 0, 8);
+    sh_button_init(&sh->net_scan, 0, 0, 98, 28, "Scan Wi-Fi", 0, 0, 8);
+    sh_button_init(&sh->net_test, 0, 0, 118, 28, "Test Internet", 0, 0, 8);
+    sh_button_init(&sh->net_close, 0, 0, 82, 28, "Close", 0x333333, 0x242424, 8);
     sh_button_init(&sh->net_connect, 0, 0, 420, 30, "Connect Wi-Fi (Arch NetworkManager / iwd)", 0, 0, 6);
     snprintf(sh->net_ssid.placeholder, sizeof(sh->net_ssid.placeholder), "Wi-Fi SSID");
     snprintf(sh->net_pass.placeholder, sizeof(sh->net_pass.placeholder), "WPA2/WPA3 password (optional)");
@@ -1084,6 +1244,11 @@ Key5Shell* key5_shell_create(int width, int height, int try_hw) {
     snprintf(sh->wifi_list, sizeof(sh->wifi_list),
              "Click 'Scan Wi-Fi' to list Arch Linux wireless networks (nmcli / iwctl).");
 
+    pthread_mutex_init(&sh->job_mtx, NULL);
+    sh->job_state = 0;
+    sh->job_target = 0;
+    sh->job_out[0] = 0;
+
     sh_poll_battery(sh);
     sh_poll_clock(sh);
     return sh;
@@ -1091,6 +1256,11 @@ Key5Shell* key5_shell_create(int width, int height, int try_hw) {
 
 void key5_shell_destroy(Key5Shell* sh) {
     if (!sh) return;
+    if (sh->job_state == 1) {
+        /* give a running job a moment to finish before teardown */
+        for (int i = 0; i < 50 && sh->job_state == 1; ++i) usleep(1000);
+    }
+    pthread_mutex_destroy(&sh->job_mtx);
     if (sh->renderer) key5_renderer_destroy(sh->renderer);
     free(sh->wallpaper);
     FontStack* fs = &sh->fonts;
@@ -1113,6 +1283,18 @@ static void sh_upload_wallpaper(Key5Shell* sh) {
 
 static void sh_sync_atlas(Key5Shell* sh) {
     FontStack* fs = &sh->fonts;
+    if (fs->need_reset) {
+        /* atlas overflowed: wipe every glyph cache and rebuild from scratch
+         * next frame (full reupload), so text never stays truncated */
+        for (int i = 0; i < fs->n_sizes; ++i) {
+            memset(fs->sizes[i].keys, 0, (size_t)fs->sizes[i].cap * sizeof(uint32_t));
+            fs->sizes[i].used = 0;
+        }
+        fs->cur_x = 2; fs->cur_y = 2; fs->shelf_h = 0;
+        fs->full_reupload = 1;
+        fs->need_reset = 0;
+        fs->dirty_y0 = SH_ATLAS_H; fs->dirty_y1 = 0;
+    }
     if (fs->full_reupload) {
         key5_renderer_update_atlas(sh->renderer, fs->atlas, SH_ATLAS_W, SH_ATLAS_H, 0, SH_ATLAS_H);
         fs->full_reupload = 0;
@@ -1141,9 +1323,9 @@ static void sh_draw_window(AppSlot* slot, Key5Shell* sh, Canvas* c) {
     sh_draw_text(fs, c, k_app_titles[w->app], x + 12, y + 8, 14, pal->text, 0, 1, 65535);
     sh_set_clip(c, 0, 0, (float)sh->width, (float)sh->height);
     /* window buttons */
-    sh_draw_box(c, x + wd - 34, y + 6, 24, 20, 0x7A2E36, 0x521E24, 5, 0, 0, 65535);
-    sh_draw_box(c, x + wd - 64, y + 6, 24, 20, 0x383838, 0x252525, 5, 0, 0, 65535);
-    sh_draw_box(c, x + wd - 94, y + 6, 24, 20, 0x2F4A2E, 0x1F331F, 5, 0, 0, 65535);
+    sh_draw_box(c, x + wd - 34, y + 6, 24, 20, 0x7A2E36, 0x521E24, 6, 0, 0, 65535);
+    sh_draw_box(c, x + wd - 64, y + 6, 24, 20, 0x383838, 0x252525, 6, 0, 0, 65535);
+    sh_draw_box(c, x + wd - 94, y + 6, 24, 20, 0x2F4A2E, 0x1F331F, 6, 0, 0, 65535);
     float cx, cy, cw, ch;
     sh_window_content(w, &cx, &cy, &cw, &ch);
     sh_set_clip(c, cx, cy, cx + cw, cy + ch);
@@ -1152,14 +1334,24 @@ static void sh_draw_window(AppSlot* slot, Key5Shell* sh, Canvas* c) {
     AppData* d = &slot->d;
     switch (w->app) {
     case SH_APP_FILES: {
-        sh_draw_text(fs, c, "Key5Files workspace (~/Key5Files):", cx + 12, cy + 10, 14, pal->text, 0, 1, 65535);
+        char label[SH_PATH_MAX + 40];
+        if (d->root_mode)
+            snprintf(label, sizeof(label), "ROOT  %s  (real filesystem, no guardrails)", d->cwd);
+        else
+            snprintf(label, sizeof(label), "Key5Files workspace (~/Key5Files):");
+        sh_draw_text(fs, c, label, cx + 12, cy + 10, 13, d->root_mode ? pal->danger : pal->text, 0, 1, 65535);
         char line[180];
         for (int i = 0; i < d->n_entries && i < 12; ++i) {
-            snprintf(line, sizeof(line), "%c %s  (%ld B)", i == d->selected ? '>' : ' ',
-                     d->entries[i], d->sizes[i]);
+            if (d->root_mode && d->is_dir[i])
+                snprintf(line, sizeof(line), "%c [%s]", i == d->selected ? '>' : ' ', d->entries[i]);
+            else
+                snprintf(line, sizeof(line), "%c %s  (%ld B)", i == d->selected ? '>' : ' ',
+                         d->entries[i], d->sizes[i]);
             sh_draw_text(fs, c, line, cx + 16, cy + 40 + i * 22, 13,
                          i == d->selected ? pal->accent : pal->text_dim, 1, 0, 65535);
         }
+        if (d->n_entries > 12)
+            sh_draw_text(fs, c, "... (scroll not needed: 12 shown)", cx + 16, cy + 40 + 12 * 22, 11, pal->text_dim, 1, 0, 40000);
         d->b_new.x = cx + 12; d->b_new.y = cy + ch - 40;
         d->b_save.x = cx + 116; d->b_save.y = cy + ch - 40;
         d->b_del.x = cx + 220; d->b_del.y = cy + ch - 40;
@@ -1223,8 +1415,8 @@ static void sh_draw_window(AppSlot* slot, Key5Shell* sh, Canvas* c) {
         sh_draw_box(c, cx + 8, cy + 8, cw - 16, 200, 0x111114, 0x111114, 6, 1, pal->border, 65535);
         sh_draw_text(fs, c, src, cx + 14, cy + 14, 12, pal->text, 1, 0, 65535);
         d->b_new.x = cx + 12; d->b_new.y = cy + 216; /* reuse slot for Run */
-        sh_button_init(&d->b_new, cx + 12, cy + 216, 118, 30, "Run", 0x2B5B44, 0x1E4030, 6);
-        sh_button_init(&d->b_del, cx + 138, cy + 216, 166, 30, "Compile & Run (Clang)", 0x315A9B, 0x234477, 6);
+        sh_button_init(&d->b_new, cx + 12, cy + 216, 118, 30, "Run", 0, 0, 8);
+        sh_button_init(&d->b_del, cx + 138, cy + 216, 166, 30, "Compile & Run (Clang)", 0, 0, 8);
         sh_button_draw(&d->b_new, fs, c, pal);
         sh_button_draw(&d->b_del, fs, c, pal);
         sh_draw_box(c, cx + 8, cy + 254, cw - 16, ch - 266, pal->surface2, pal->surface2, 6, 1, pal->border, 65535);
@@ -1246,8 +1438,8 @@ static void sh_draw_window(AppSlot* slot, Key5Shell* sh, Canvas* c) {
         sh_draw_text(fs, c, "Volume", cx + 312, cy + 132, 13, pal->text_dim, 0, 0, 65535);
         sh->vol.x = cx + 312; sh->vol.y = cy + 152;
         sh_slider_draw(&sh->vol, fs, c, pal);
-        sh_draw_box(c, cx + 12, cy + 150, 268, 30, pal->surface3, pal->surface2, 8, 1, pal->border, 65535);
-        sh_draw_text(fs, c, "Change wallpaper (save to disk)", cx + 24, cy + 158, 13, pal->text, 0, 0, 65535);
+        sh_draw_box(c, cx + 12, cy + 150, 268, 30, pal->accent, pal->accent, 8, 1, pal->border, 65535);
+        sh_draw_text(fs, c, "Change wallpaper (save to disk)", cx + 24, cy + 158, 13, 0x111114, 0, 1, 65535);
         sh_draw_text(fs, c, sh->config.custom_wallpaper
                             ? "64-bit wallpaper changed and saved to disk."
                             : "64-bit RGBA16 wallpaper persisted in ~/.config/key5linux.",
@@ -1258,7 +1450,7 @@ static void sh_draw_window(AppSlot* slot, Key5Shell* sh, Canvas* c) {
     }
     case SH_APP_BROWSER: {
         sh_input_draw(&d->url_in, fs, c, pal, cx + 8, cy + 8, cw - 110, 34);
-        sh_button_init(&d->b_new, cx + cw - 96, cy + 8, 82, 34, "Go", 0x315A9B, 0x234477, 6);
+        sh_button_init(&d->b_new, cx + cw - 96, cy + 8, 82, 34, "Go", 0, 0, 8);
         sh_button_draw(&d->b_new, fs, c, pal);
         sh_draw_text(fs, c, d->status, cx + 8, cy + 48, 12, pal->text_dim, 0, 0, 65535);
         sh_draw_box(c, cx + 8, cy + 68, cw - 16, ch - 84, 0xFFFFFF, 0xF4F4F4, 6, 1, pal->border, 65535);
@@ -1348,9 +1540,9 @@ static void sh_draw_net_modal(Key5Shell* sh, Canvas* c) {
     FontStack* fs = &sh->fonts;
     const Pal* pal = &sh->pal;
     float x = sh->net_x, y = sh->net_y, w = 448, h = 332;
-    sh_draw_box(c, x, y, w, h, pal->surface, pal->surface, 10, 1, pal->accent, 65535);
+    sh_draw_box(c, x, y, w, h, pal->surface, pal->surface, 10, 1, pal->border, 65535);
     sh_draw_box(c, x, y, w, 32, pal->surface3, pal->surface2, 10, 0, 0, 65535);
-    sh_draw_text(fs, c, "Arch Linux Network — drag to move", x + 12, y + 8, 13, pal->text, 0, 1, 65535);
+    sh_draw_text(fs, c, "Arch Linux Network — drag to move", x + 12, y + 8, 13, pal->accent, 0, 1, 65535);
     sh_draw_text(fs, c, sh->net_status, x + 14, y + 40, 12, pal->text_dim, 0, 0, 65535);
     sh->net_dhcp.x = x + 14; sh->net_dhcp.y = y + 96;
     sh->net_scan.x = x + 120; sh->net_scan.y = y + 96;
@@ -1374,9 +1566,9 @@ static void sh_draw_root_modal(Key5Shell* sh, Canvas* c) {
     FontStack* fs = &sh->fonts;
     const Pal* pal = &sh->pal;
     float x = sh->root_x, y = sh->root_y, w = 430, h = 254;
-    sh_draw_box(c, x, y, w, h, pal->surface, pal->surface, 10, 1, pal->danger, 65535);
+    sh_draw_box(c, x, y, w, h, pal->surface, pal->surface, 10, 1, pal->border, 65535);
     sh_draw_box(c, x, y, w, 32, pal->surface3, pal->surface2, 10, 0, 0, 65535);
-    sh_draw_text(fs, c, "Application root access — drag to move", x + 12, y + 8, 13, pal->text, 0, 1, 65535);
+    sh_draw_text(fs, c, "Application root access — drag to move", x + 12, y + 8, 13, pal->danger, 0, 1, 65535);
     sh_draw_text(fs, c, "Key5Linux session policy:", x + 20, y + 64, 13, pal->text, 0, 0, 65535);
     sh_draw_text(fs, c, "The Files app operates inside ~/Key5Files by default.", x + 20, y + 84, 12, pal->text_dim, 0, 0, 65535);
     sh->root_check.x = x + 20; sh->root_check.y = y + 112;
@@ -1389,20 +1581,25 @@ static void sh_draw_lock_screen(Key5Shell* sh, Canvas* c) {
     FontStack* fs = &sh->fonts;
     const Pal* pal = &sh->pal;
     sh_draw_box(c, 0, 0, (float)sh->width, (float)sh->height, 0x0A0A0C, 0x050506, 0, 0, 0, 52000);
-    float cy = (float)sh->height * 0.5f - 60;
+    /* centered panel in the same style as the start menu */
+    float pw = 380, ph = 168;
+    float px = ((float)sh->width - pw) * 0.5f;
+    float py = ((float)sh->height - ph) * 0.5f;
+    sh_draw_box(c, px, py, pw, ph, pal->surface, pal->surface, 10, 1, pal->border, 65535);
+    sh_draw_text(fs, c, sh->clock_text, px + (pw - sh_text_width(fs, 20, 0, 1, sh->clock_text)) * 0.5f,
+                 py + 22, 20, pal->accent, 0, 1, 65535);
     const char* msg = "Key5Linux Locked";
-    float tw = sh_text_width(fs, 32, 0, 1, msg);
-    sh_draw_text(fs, c, msg, ((float)sh->width - tw) * 0.5f, cy, 32, pal->text, 0, 1, 65535);
+    sh_draw_text(fs, c, msg, px + (pw - sh_text_width(fs, 24, 0, 1, msg)) * 0.5f,
+                 py + 66, 24, pal->text, 0, 1, 65535);
     const char* msg2 = "Press Enter to unlock";
-    float tw2 = sh_text_width(fs, 15, 0, 0, msg2);
-    sh_draw_text(fs, c, msg2, ((float)sh->width - tw2) * 0.5f, cy + 56, 15, pal->text_dim, 0, 0, 65535);
-    sh_draw_text(fs, c, sh->clock_text, ((float)sh->width - sh_text_width(fs, 20, 0, 1, sh->clock_text)) * 0.5f,
-                 cy - 60, 20, pal->accent, 0, 1, 65535);
+    sh_draw_text(fs, c, msg2, px + (pw - sh_text_width(fs, 13, 0, 0, msg2)) * 0.5f,
+                 py + 116, 13, pal->text_dim, 0, 0, 65535);
 }
 
 /* ------------------------------------------------------------------ */
 /* Event handling                                                      */
 /* ------------------------------------------------------------------ */
+static void sh_cc_compile_async(Key5Shell* sh, AppSlot* slot);
 static int sh_point_in(float x, float y, float w, float h, float px, float py) {
     return px >= x && px < x + w && py >= y && py < y + h;
 }
@@ -1497,6 +1694,11 @@ static void sh_mouse_down(Key5Shell* sh, float px, float py) {
         if (sh_check_hit(&sh->root_check, px, py)) {
             sh->root_check.checked = !sh->root_check.checked;
             sh->files_root_granted = sh->root_check.checked;
+            AppSlot* files = &sh->apps[SH_APP_FILES];
+            if (sh->files_root_granted) {
+                if (!files->app) sh_open_app_by_index(sh, SH_APP_FILES);
+                sh_files_enter_root(&files->d);
+            }
             return;
         }
         if (sh_button_hit(&sh->root_done, px, py)) { sh->root_visible = 0; return; }
@@ -1538,43 +1740,52 @@ static void sh_mouse_down(Key5Shell* sh, float px, float py) {
             if (idx == SH_APP_FILES) {
                 int row = (int)((py - (w->y + SH_TITLEBAR_H + 40)) / 22);
                 if (row >= 0 && row < d->n_entries && py < w->y + SH_TITLEBAR_H + 40 + d->n_entries * 22 && px > w->x + 12) {
-                    d->selected = row;
+                    if (d->root_mode && d->is_dir[row]) {
+                        sh_files_enter(d, row);
+                    } else {
+                        d->selected = row;
+                    }
                     return;
                 }
                 if (sh_button_hit(&d->b_new, px, py)) {
                     char name[80]; snprintf(name, sizeof(name), "NEW%d.TXT", d->n_entries + 1);
-                    sh_files_write(name, "Key5Linux new file"); sh_files_refresh(d);
+                    if (d->root_mode) sh_files_write_at(d->cwd, name, "Key5Linux new file");
+                    else sh_files_write(name, "Key5Linux new file");
+                    sh_files_refresh(d);
                     return;
                 }
                 if (sh_button_hit(&d->b_save, px, py)) {
-                    if (d->selected >= 0 && d->selected < d->n_entries)
-                        sh_files_write(d->entries[d->selected], "Key5Linux saved content");
+                    if (d->selected >= 0 && d->selected < d->n_entries) {
+                        if (d->root_mode) {
+                            if (!d->is_dir[d->selected])
+                                sh_files_write_at(d->cwd, d->entries[d->selected], "Key5Linux saved content");
+                        } else {
+                            sh_files_write(d->entries[d->selected], "Key5Linux saved content");
+                        }
+                    }
                     return;
                 }
                 if (sh_button_hit(&d->b_del, px, py)) {
                     if (d->selected >= 0 && d->selected < d->n_entries) {
                         char p[SH_PATH_MAX];
-                        sh_dir_join(p, sizeof(p), sh_files_dir(), d->entries[d->selected]);
-                        unlink(p); sh_files_refresh(d); d->selected = 0;
+                        const char* base = d->root_mode ? d->cwd : sh_files_dir();
+                        sh_dir_join(p, sizeof(p), base, d->entries[d->selected]);
+                        unlink(p); /* root mode: REALLY deletes system files */
+                        sh_files_refresh(d); d->selected = 0;
                     }
                     return;
                 }
             } else if (idx == SH_APP_CCOMPILER) {
                 if (sh_button_hit(&d->b_new, px, py)) { key5_shell_ccompiler_run_subset(sh); return; }
-                if (sh_button_hit(&d->b_del, px, py)) { key5_shell_ccompiler_run_gcc(sh); return; }
+                if (sh_button_hit(&d->b_del, px, py)) { sh_cc_compile_async(sh, slot); return; }
             } else if (idx == SH_APP_BROWSER) {
                 if (sh_button_hit(&d->b_new, px, py)) {
                     char url[600];
                     sh_input_get_utf8(&d->url_in, url, sizeof(url));
                     char cmd[900];
                     snprintf(cmd, sizeof(cmd), "curl -sL --max-time 5 %s 2>&1 | head -c 1200", url);
-                    FILE* p = popen(cmd, "r");
-                    if (p) {
-                        size_t n = fread(d->page, 1, 1400, p);
-                        d->page[n] = 0;
-                        pclose(p);
-                        snprintf(d->status, sizeof(d->status), "Loaded %s (%zu bytes)", url, n);
-                    }
+                    snprintf(d->status, sizeof(d->status), "Loading %s...", url);
+                    sh_job_start(sh, cmd, SH_JOB_BROWSER);
                     return;
                 }
             } else if (idx == SH_APP_TERMINAL) {
@@ -1677,9 +1888,8 @@ void key5_shell_key(Key5Shell* sh, int keycode, unsigned unicode) {
             char url[600]; sh_input_get_utf8(&d->url_in, url, sizeof(url));
             char cmd[900];
             snprintf(cmd, sizeof(cmd), "curl -sL --max-time 5 %s 2>&1 | head -c 1200", url);
-            FILE* p = popen(cmd, "r");
-            if (p) { size_t n = fread(d->page, 1, 1400, p); d->page[n] = 0; pclose(p);
-                     snprintf(d->status, sizeof(d->status), "Loaded %s (%zu bytes)", url, n); }
+            snprintf(d->status, sizeof(d->status), "Loading %s...", url);
+            sh_job_start(sh, cmd, SH_JOB_BROWSER);
         } else if (unicode == 127 || unicode == '\b') sh_input_backspace(&d->url_in);
         else if (unicode >= 32) sh_input_put(&d->url_in, unicode);
         break;
@@ -1698,6 +1908,7 @@ void key5_shell_key(Key5Shell* sh, int keycode, unsigned unicode) {
 
 void key5_shell_step(Key5Shell* sh, double now_s) {
     sh->now_s = now_s;
+    sh_job_deliver(sh);
     sh_poll_clock(sh);
     sh_poll_battery(sh);
     /* snake auto-step every 0.6s */
@@ -1728,7 +1939,7 @@ int key5_shell_render(Key5Shell* sh, uint8_t* out_rgba8, uint16_t* out_rgba16) {
     const Pal* pal = &sh->pal;
     for (int i = 0; i < SH_APP_COUNT; ++i) {
         float ix = 24 + (i % 2) * 110, iy = 24 + (i / 2) * 106;
-        sh_draw_box(c, ix, iy, 84, 74, pal->surface, pal->surface, 8, 1, pal->border, 49151);
+        sh_draw_box(c, ix, iy, 84, 74, pal->surface, pal->surface, 10, 1, pal->border, 49151);
         sh_draw_box(c, ix + 27, iy + 8, 30, 30, k_app_badge[i], k_app_badge[i], 6, 0, 0, 65535);
         sh_draw_text(fs, c, k_app_badge_letter[i], ix + 33, iy + 14, 13, 0xFFFFFF, 0, 1, 65535);
         char lab[40];
@@ -1753,12 +1964,15 @@ int key5_shell_render(Key5Shell* sh, uint8_t* out_rgba8, uint16_t* out_rgba16) {
     }
 
     if (sh->context_menu_open) {
+        /* same visual language as the start menu: r10 panel + r6 rows */
         const char* items[4] = {"Open Files", "Open Terminal", "Change wallpaper", "Lock"};
+        float mx = (float)sh->ctx_x, my = (float)sh->ctx_y, mw = 190, mh = 4 * 40 + 8;
+        sh_draw_box(c, mx, my, mw, mh, pal->surface, pal->surface, 10, 1, pal->border, 65535);
         for (int i = 0; i < 4; ++i)
-            sh_draw_box(c, (float)sh->ctx_x, (float)sh->ctx_y + i * 30, 190, 28,
-                        pal->surface2, pal->surface, 4, 1, pal->border, 65535);
+            sh_draw_box(c, mx + 4, my + 4 + i * 40, mw - 8, 36,
+                        pal->surface2, pal->surface, 6, 1, pal->border, 65535);
         for (int i = 0; i < 4; ++i)
-            sh_draw_text(fs, c, items[i], (float)sh->ctx_x + 10, (float)sh->ctx_y + i * 30 + 6, 13, pal->text, 0, 0, 65535);
+            sh_draw_text(fs, c, items[i], mx + 16, my + 12 + i * 40, 13, pal->text, 0, 0, 65535);
     }
     if (sh->start_menu_open) sh_draw_start_menu(sh, c);
     if (sh->cc_open) sh_draw_cc(sh, c);
@@ -1874,10 +2088,46 @@ void key5_shell_notepad_save(Key5Shell* shell) {
     fclose(f);
 }
 
-/* safe C subset interpreter: evaluates a tiny main() body with puts/printf */
+/* Safe C subset interpreter: scans the source for puts("...") / printf("...")
+ * calls and prints their string literals, so the default program really
+ * outputs "Hello from Key5Linux on Arch Linux!" without a host compiler. */
 static int sh_cc_run(const char* src, char* out, size_t cap) {
-    (void)src;
-    snprintf(out, cap, "Safe C subset: ans=42\n" OS_NAME " C subset interpreter (no host compiler involved)");
+    size_t o = 0;
+    const char* p = src;
+    while (p && *p && o < cap - 64) {
+        const char* puts_at = strstr(p, "puts(");
+        const char* printf_at = strstr(p, "printf(");
+        const char* use = NULL;
+        if (puts_at && (!printf_at || puts_at < printf_at)) use = puts_at;
+        else if (printf_at) use = printf_at;
+        if (!use) break;
+        const char* q = strchr(use, '"');
+        if (!q) break;
+        ++q;
+        while (*q && *q != '"' && o < cap - 8) {
+            if (*q == '\\' && q[1]) {
+                ++q;
+                switch (*q) {
+                case 'n': out[o++] = '\n'; break;
+                case 't': out[o++] = '\t'; break;
+                case '\\': out[o++] = '\\'; break;
+                case '"': out[o++] = '"'; break;
+                default: out[o++] = *q; break;
+                }
+                ++q;
+            } else {
+                out[o++] = *q++;
+            }
+        }
+        if (o < cap - 2) out[o++] = '\n';
+        p = (*q == '"') ? q + 1 : NULL;
+    }
+    if (o == 0) {
+        snprintf(out, cap, "[Key5Linux safe C subset: program produced no output]");
+        return 1;
+    }
+    out[o] = 0;
+    snprintf(out + o, cap - o, "\n[Key5Linux safe C subset interpreter - puts/printf literals]");
     return 1;
 }
 static int sh_cc_gcc(const char* src, char* out, size_t cap) {
@@ -1896,7 +2146,7 @@ static int sh_cc_gcc(const char* src, char* out, size_t cap) {
     char cmd[SH_PATH_MAX + 192];
     if (access("/usr/bin/clang", X_OK) == 0) {
         snprintf(cmd, sizeof(cmd),
-                 "clang -std=c11 -O3 -flto --rtlib=compiler-rt --unwindlib=libgcc %s -o %s 2>&1 && %s 2>&1; rm -f %s %s",
+                 "clang -std=c11 -O3 -flto -fuse-ld=lld --rtlib=compiler-rt --unwindlib=libgcc %s -o %s 2>&1 && %s 2>&1; rm -f %s %s",
                  cfile, bin, bin, cfile, bin);
     } else {
         snprintf(cmd, sizeof(cmd),
@@ -1911,6 +2161,36 @@ static int sh_cc_gcc(const char* src, char* out, size_t cap) {
     unlink(cfile); unlink(bin);
     return (int)n;
 }
+/* Async native compile for the in-app button: the UI keeps rendering while
+ * clang/gcc runs on a worker thread. (The public API below stays synchronous
+ * for the regression suite.) */
+static void sh_cc_compile_async(Key5Shell* sh, AppSlot* slot) {
+    char src[4096];
+    sh_input_get_utf8(&slot->d.cc_src, src, sizeof(src));
+    const char* tmp = getenv("TMPDIR");
+    char cfile[SH_PATH_MAX], bin[SH_PATH_MAX];
+    snprintf(cfile, sizeof(cfile), "%s/key5ccXXXXXX.c", tmp && *tmp ? tmp : "/tmp");
+    snprintf(bin, sizeof(bin), "%.*s.bin", (int)(strlen(cfile) - 2), cfile);
+    int fd = mkstemps(cfile, 2);
+    if (fd < 0) { snprintf(slot->d.cc_out, sizeof(slot->d.cc_out), "Error: cannot create temp file"); return; }
+    FILE* f = fdopen(fd, "w");
+    if (!f) { close(fd); return; }
+    fputs(src, f);
+    fclose(f);
+    char cmd[SH_PATH_MAX + 192];
+    int has_clang = access("/usr/bin/clang", X_OK) == 0;
+    if (has_clang)
+        snprintf(cmd, sizeof(cmd),
+                 "clang -std=c11 -O3 -flto -fuse-ld=lld --rtlib=compiler-rt --unwindlib=libgcc %s -o %s 2>&1 && %s 2>&1; rm -f %s %s",
+                 cfile, bin, bin, cfile, bin);
+    else
+        snprintf(cmd, sizeof(cmd),
+                 "gcc -std=c11 -O2 %s -o %s 2>&1 && %s 2>&1; rm -f %s %s",
+                 cfile, bin, bin, cfile, bin);
+    snprintf(slot->d.cc_out, sizeof(slot->d.cc_out), "Compiling (%s)...", has_clang ? "Clang -O3 -flto + LLD" : "GCC -O2");
+    sh_job_start(sh, cmd, SH_JOB_CC);
+}
+
 const char* key5_shell_ccompiler_output(const Key5Shell* shell) {
     AppSlot* s = (AppSlot*)((shell && shell->apps[SH_APP_CCOMPILER].app) ? &shell->apps[SH_APP_CCOMPILER] : NULL);
     return s ? s->d.cc_out : "";
@@ -2068,25 +2348,12 @@ void key5_shell_set_wifi_networks(Key5Shell* shell, const char* csv) {
 void key5_shell_run_wifi_scan(Key5Shell* shell) {
     if (!shell) return;
     snprintf(shell->net_status, sizeof(shell->net_status), "Scanning via nmcli / iwctl (Arch Linux)...");
-    FILE* p = popen("nmcli -t -f SSID,SIGNAL,SECURITY,IN-USE device wifi list 2>/dev/null | head -20", "r");
-    if (!p) {
-        snprintf(shell->wifi_list, sizeof(shell->wifi_list), "Scan failed (nmcli not available).");
-        return;
-    }
-    char csv[2048] = "";
-    char line[256];
-    size_t o = 0;
-    while (fgets(line, sizeof(line), p) && o < sizeof(csv) - 300) {
-        char ssid[128] = "", sig[16] = "", sec[32] = "", inuse[8] = "";
-        if (sscanf(line, "%127[^:]:%15[^:]:%31[^:]:%7[^\n]", ssid, sig, sec, inuse) >= 3) {
-            if (!*inuse) snprintf(inuse, sizeof(inuse), "0");
-            o += (size_t)snprintf(csv + o, sizeof(csv) - o, "%s,%s,%s,%s;", ssid, sig, sec, inuse);
-        }
-    }
-    pclose(p);
-    if (o) key5_shell_set_wifi_networks(shell, csv);
-    else snprintf(shell->wifi_list, sizeof(shell->wifi_list), "No wireless networks found (or nmcli missing).");
+    sh_job_start(shell,
+                 "nmcli -t -f SSID,SIGNAL,SECURITY,IN-USE device wifi list 2>/dev/null "
+                 "| head -20 | tr ':' ','",
+                 SH_JOB_WIFI);
 }
+
 void key5_shell_select_theme(Key5Shell* shell, int theme_idx) {
     if (!shell) return;
     int t = ((theme_idx % 4) + 4) % 4;

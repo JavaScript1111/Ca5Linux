@@ -30,9 +30,12 @@ sdl2
 # The desktop itself is native C11 (desktop/key5shell.c); no python in the OS.
 # Fonts (DejaVu Sans/Bold/Mono incl. Cyrillic + Kazakh) are vendored in
 # /usr/share/key5linux/assets/fonts - no distro font packages needed.
-# C compiler: minimal single-target Clang (X86-only LLVM + LLD), built in CI
-# and installed into the airootfs by tools/build_archiso.sh - instead of the
-# 180 MB gcc package. gcc-libs stays: libstdc++/libgcc_s are runtime deps of
+# C compiler: Clang + LLD + compiler-rt from the Arch repos - they reuse the
+# libLLVM.so that mesa already pulls in, so no 180 MB gcc toolchain and no
+# extra CI build time. gcc-libs stays: libstdc++/libgcc_s are runtime deps of
 # mesa/LLVM and the unwind library for Clang.
+clang
+lld
+compiler-rt
 gcc-libs
 alsa-utils

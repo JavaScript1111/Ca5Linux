@@ -107,20 +107,6 @@ for pkg_list in packages.base.x86_64 packages.x86_64; do
 done
 sort -u -o "${PROFILE_DIR}/packages.x86_64" "${PROFILE_DIR}/packages.x86_64"
 
-# Minimal single-target Clang (X86-only LLVM + LLD, stripped) replaces the
-# 180 MB gcc toolchain: full -O3/-flto/SIMD optimizing compiler at ~1/3 size.
-CLANG_MIN="${REPO_ROOT}/build/clang-min"
-if [ -x "${CLANG_MIN}/clang" ]; then
-    CLANG_RESVER="$(cat "${CLANG_MIN}/resource-dir-name" 2>/dev/null || echo 19)"
-    install -Dm755 "${CLANG_MIN}/clang" "${PROFILE_DIR}/airootfs/usr/bin/clang"
-    install -Dm755 "${CLANG_MIN}/ld.lld" "${PROFILE_DIR}/airootfs/usr/bin/ld.lld"
-    mkdir -p "${PROFILE_DIR}/airootfs/usr/lib/clang/${CLANG_RESVER}"
-    cp -a "${CLANG_MIN}/resource/." "${PROFILE_DIR}/airootfs/usr/lib/clang/${CLANG_RESVER}/"
-    echo "[clang] installed single-target Clang ${CLANG_RESVER} into airootfs"
-else
-    echo "[clang] WARNING: build/clang-min missing - ISO will ship without a C compiler" >&2
-fi
-
 echo "[5/7] Installing Key5Linux desktop suite, assets, and Linux/Arch copyright files into airootfs..."
 cp -a "${REPO_ROOT}/key5linux/airootfs/." "${PROFILE_DIR}/airootfs/"
 

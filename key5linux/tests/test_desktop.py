@@ -280,7 +280,8 @@ class Key5LinuxDesktopTests(unittest.TestCase):
 
         names = package_names(base_pkgs) | package_names(desktop_pkgs)
         for required in ("base", "linux", "mkinitcpio", "mkinitcpio-archiso",
-                         "syslinux", "zsh", "networkmanager", "gcc-libs", "sdl2"):
+                         "syslinux", "zsh", "networkmanager", "gcc-libs", "sdl2",
+                         "clang", "lld", "compiler-rt"):
             self.assertIn(required, names)
         for required in ("linux-firmware-intel", "linux-firmware-amdgpu",
                          "linux-firmware-radeon", "linux-firmware-nvidia",
@@ -306,9 +307,6 @@ class Key5LinuxDesktopTests(unittest.TestCase):
         self.assertIn("'-comp' 'zstd'", build_script)
         self.assertIn('COMPRESSION="zstd"', build_script)
         self.assertIn("NoExtract = usr/share/locale/*", build_script)
-        # single-target Clang toolchain baked in by CI (X86-only LLVM + LLD)
-        self.assertIn("clang-min", build_script)
-        self.assertIn("usr/bin/clang", build_script)
         self.assertIn("archiso syslinux mtools dosfstools xorriso squashfs-tools python gcc", build_script)
         self.assertNotIn("edk2-ovmf", build_script)
 

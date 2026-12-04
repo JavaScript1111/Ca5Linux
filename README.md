@@ -20,7 +20,7 @@
 
 - **Нативный C11-десктоп без python**: оконный менеджер, панель задач, 8 приложений и модалки —
   один бинарник `key5linux-desktop` (C11 + SDL2 + Key5GPU-64, шрифты stb_truetype в /usr/share/key5linux/assets/fonts).
-- **Основа Arch Linux (`x86_64`)**: полноценное окружение Arch Linux с `systemd`, `pacman`, `NetworkManager`, `iwd`, `dhcpcd`, подобранным набором прошивок `linux-firmware-*` (Intel/AMD/NVIDIA GPU, Realtek/Broadcom/MediaTek WiFi; без Atheros и «прочего» ради веса) и полным стеком GPU-драйверов (`mesa`, `libglvnd`, `vulkan-icd-loader`, `vulkan-intel`, `vulkan-radeon`, `vulkan-virtio`, `vulkan-swrast`, `xf86-video-*`) и минимальным одноплатформенным компилятором **Clang** (single-target LLVM: только X86, встроенный линкер LLD, `-O3`/`-flto`/SIMD, ~треть размера gcc) поверх библиотек `gcc-libs`.
+- **Основа Arch Linux (`x86_64`)**: полноценное окружение Arch Linux с `systemd`, `pacman`, `NetworkManager`, `iwd`, `dhcpcd`, подобранным набором прошивок `linux-firmware-*` (Intel/AMD/NVIDIA GPU, Realtek/Broadcom/MediaTek WiFi; без Atheros и «прочего» ради веса) и полным стеком GPU-драйверов (`mesa`, `libglvnd`, `vulkan-icd-loader`, `vulkan-intel`, `vulkan-radeon`, `vulkan-virtio`, `vulkan-swrast`, `xf86-video-*`) и компилятором **Clang + LLD + compiler-rt** (переиспользуют уже входящий в состав mesa `libLLVM` — без 180-МБ пакета gcc; `-O3`/`-flto`/SIMD) поверх библиотек `gcc-libs`.
 - **Интернет как в Arch Linux через кнопку из ObsinOS**: кнопка сети в правом трее панели задач открывает окно **`Arch Linux Network`** с авто-подключением проводного Ethernet (`Auto DHCP`), сканированием точек доступа (`Scan Wi-Fi` через `nmcli` / `iwctl`), подключением к сетям WPA2/WPA3 и проверкой DNS + TLS HTTPS (`Test Internet`).
 - **Рабочий стол полностью в стиле ObsinOS (без LVGL)**:
   - Перемещаемые окна с градиентным заголовком, сворачиванием (`_`), полноэкранным режимом (`[]` с кнопкой `+` сверху по центру для возврата) и плавной анимацией открытия.
@@ -33,7 +33,7 @@
   3. **Terminal** — терминал **Key5Linux**, поддерживающий команды `help`, `ver`, `gpu`, `copyrights`, `mem`, `disk`, `dir`, `type`, `save`, `theme`, `lock`, а также любые команды оболочки Arch Linux.
   4. **Calculator** — калькулятор в фирменной палитре.
   5. **Snake** — классическая «Змейка» (`42×25`) с управлением стрелками, `WASD`, кликом по полю и экранным D-pad.
-  6. **C Compiler** — встроенный безопасный интерпретатор подмножества C из ObsinOS **плюс** полноценная компиляция и запуск ISO C11 через системный **Clang** (single-target LLVM, `-O3 -flto`, LLD).
+  6. **C Compiler** — встроенный безопасный интерпретатор подмножества C из ObsinOS **плюс** полноценная компиляция и запуск ISO C11 через системный **Clang** (`-O3 -flto`, LLD — фон, без фриза UI).
   7. **Settings** — системная сводка (версия `Key5Linux`, ядро Linux, статус `Key5GPU-64` и `64-bit RGBA16F`, ОЗУ, процессы/потоки, диск, копирайты Linux® и Arch Linux™) и настройки темы, звука, яркости и обоев.
   8. **Browser** — текстово-графический HTTP/HTTPS-браузер с проверкой сертификатов TLS.
 
