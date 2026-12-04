@@ -317,14 +317,20 @@ class Key5LinuxDesktopTests(unittest.TestCase):
         self.assertIn("edd=off nowatchdog", build_script)
         # lean-OS contract: Bluetooth fully removed (firmware + kernel
         # stack), pre-2013 Intel WiFi firmware dropped, compiler trimmed to
-        # a C11/x86_64-only toolchain, root shell switched zsh -> bash
-        self.assertIn("usr/lib/firmware/intel/ibt-*", build_script)
-        self.assertIn("usr/lib/modules/*/kernel/net/bluetooth/*", build_script)
-        self.assertIn("usr/lib/firmware/iwlwifi-5000-*", build_script)
-        self.assertNotIn("usr/lib/firmware/iwlwifi-7260-*", build_script)
-        self.assertIn("usr/include/c++/*", build_script)
-        self.assertIn("usr/lib/gcc/*/libcc1*", build_script)
-        self.assertIn("usr/lib/clang/*/include/arm_*", build_script)
+        # a C11/x86_64-only toolchain, root shell switched zsh -> bash.
+        # The trims run via airootfs/root/customize_airootfs.sh (arch-chroot
+        # post-pacstrap) - deterministic rm globs instead of long
+        # NoExtract lists, whose tail pacman silently ignores.
+        customize = (REPO_ROOT / "key5linux" / "airootfs" / "root" / "customize_airootfs.sh").read_text(encoding="utf-8")
+        self.assertIn("rm -f /usr/lib/firmware/intel/ibt-*", customize)
+        self.assertIn("/usr/lib/modules/*/kernel/net/bluetooth", customize)
+        self.assertIn("iwlwifi-{100", customize)  # old-family brace list
+        self.assertIn(",5000,", customize)
+        self.assertNotIn("iwlwifi-7260", customize)  # modern families stay
+        self.assertIn("rm -rf /usr/include/c++", customize)
+        self.assertIn("libcc1*", customize)
+        self.assertIn("arm_*", customize)
+        self.assertIn("depmod -a", customize)
         self.assertIn("s#:/root:/usr/bin/zsh#:/root:/bin/bash#", build_script)
 
     def test_no_lvgl_dependency(self) -> None:

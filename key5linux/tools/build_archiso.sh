@@ -93,64 +93,7 @@ line = (
     "!usr/lib/gcc/*/crt* !usr/lib/gcc/*/libgcc.a "
     "usr/bin/python* usr/lib/python3*/* usr/share/python* "
     "usr/bin/perl* usr/lib/perl* usr/share/perl* usr/bin/pod* "
-    "usr/include/llvm* usr/include/clang/* "
-    # compiler trim, round two: this is a C11-only OS - drop gcc's C++
-    # headers, gdb's libcc1 and every cross-architecture clang builtin
-    # header (arm/riscv/s390/ppc/hexagon/... plus cuda/hip/opencl/hlsl)
-    "usr/include/c++/* usr/lib/gcc/*/libcc1* "
-    "usr/lib/clang/*/include/arm_* usr/lib/clang/*/include/arm64_* "
-    "usr/lib/clang/*/include/riscv_* usr/lib/clang/*/include/s390* "
-    "usr/lib/clang/*/include/ppc_* usr/lib/clang/*/include/hexagon* "
-    "usr/lib/clang/*/include/larch* usr/lib/clang/*/include/lsx* "
-    "usr/lib/clang/*/include/lasx* usr/lib/clang/*/include/velintr* "
-    "usr/lib/clang/*/include/vecintr* usr/lib/clang/*/include/altivec* "
-    "usr/lib/clang/*/include/hvx_* usr/lib/clang/*/include/msa.h "
-    "usr/lib/clang/*/include/htmintr* usr/lib/clang/*/include/htmxlintr* "
-    "usr/lib/clang/*/include/nvptx* usr/lib/clang/*/include/amdgpu* "
-    "usr/lib/clang/*/include/amdhsa* usr/lib/clang/*/include/wasm_simd* "
-    "usr/lib/clang/*/include/opencl-c* usr/lib/clang/*/include/hlsl* "
-    "usr/lib/clang/*/include/cuda_wrappers* usr/lib/clang/*/include/ppc_wrappers* "
-    "usr/lib/clang/*/include/zos_wrappers* usr/lib/clang/*/include/openmp_wrappers* "
-    "usr/lib/clang/*/include/llvm_libc_wrappers* usr/lib/clang/*/include/llvm_offload_wrappers* "
-    "usr/lib/clang/*/include/__clang_cuda_* usr/lib/clang/*/include/__clang_gpu_* "
-    "usr/lib/clang/*/include/__clang_hip_* usr/lib/clang/*/include/__clang_spirv_* "
-    # Bluetooth is gone completely: firmware blobs (Intel ibt, Broadcom
-    # BCM hcd, MediaTek BT_RAM_CODE) - Realtek BT cannot be separated
-    # from their WiFi firmware files, so those stay
-    "usr/lib/firmware/intel/ibt-* usr/lib/firmware/brcm/BCM* "
-    "usr/lib/firmware/mediatek/BT_RAM_CODE_* "
-    "usr/lib/firmware/mediatek/mt7925/BT_RAM_CODE_* "
-    # server / legacy firmware the desktop never touches
-    "usr/lib/firmware/qat_* usr/lib/firmware/intel/qat/* "
-    "usr/lib/firmware/hfi1_* usr/lib/firmware/isci/* usr/lib/firmware/e100/* "
-    "usr/lib/firmware/bnx2/* usr/lib/firmware/bnx2x/* "
-    "usr/lib/firmware/intel/catpt/* usr/lib/firmware/intel/dsp_fw_* "
-    "usr/lib/firmware/intel/fw_sst_* "
-    # pre-2013 Intel WiFi firmware (Centrino era); 3160/7260/7265/8265
-    # and all ax/be (WiFi 6/6E/7) families stay
-    "usr/lib/firmware/iwlwifi-100-* usr/lib/firmware/iwlwifi-1000-* "
-    "usr/lib/firmware/iwlwifi-105-* usr/lib/firmware/iwlwifi-135-* "
-    "usr/lib/firmware/iwlwifi-2000-* usr/lib/firmware/iwlwifi-2030-* "
-    "usr/lib/firmware/iwlwifi-3945-* usr/lib/firmware/iwlwifi-4965-* "
-    "usr/lib/firmware/iwlwifi-5000-* usr/lib/firmware/iwlwifi-5150-* "
-    "usr/lib/firmware/iwlwifi-6000-* usr/lib/firmware/iwlwifi-6000g2a-* "
-    "usr/lib/firmware/iwlwifi-6000g2b-* usr/lib/firmware/iwlwifi-6050-* "
-    # MediaTek: WiFi-router SoCs (mt798x/mt7996) and ARM Chromebook
-    # coprocessors (mt81xx) are not PC hardware; laptop WiFi
-    # (mt7902/7922/7961/7925/7927) stays
-    "usr/lib/firmware/mediatek/mt7915* usr/lib/firmware/mediatek/mt7916* "
-    "usr/lib/firmware/mediatek/mt798* usr/lib/firmware/mediatek/mt7996* "
-    "usr/lib/firmware/mediatek/mt81* usr/lib/firmware/mediatek/sof* "
-    # dead kernel subsystems for a 2020s desktop: bluetooth stack, RDMA /
-    # infiniband, ISDN, PCMCIA, parallel port, firewire, staging,
-    # speakup, legacy PATA disks, ISA sound cards, hamradio, CAN, NFC
-    "usr/lib/modules/*/kernel/net/bluetooth/* usr/lib/modules/*/kernel/drivers/bluetooth/* "
-    "usr/lib/modules/*/kernel/drivers/infiniband/* usr/lib/modules/*/kernel/drivers/isdn/* "
-    "usr/lib/modules/*/kernel/drivers/pcmcia/* usr/lib/modules/*/kernel/drivers/parport/* "
-    "usr/lib/modules/*/kernel/drivers/staging/* usr/lib/modules/*/kernel/drivers/accessibility/* "
-    "usr/lib/modules/*/kernel/drivers/firewire/* usr/lib/modules/*/kernel/drivers/ata/pata_* "
-    "usr/lib/modules/*/kernel/sound/isa/* usr/lib/modules/*/kernel/net/hamradio/* "
-    "usr/lib/modules/*/kernel/net/can/* usr/lib/modules/*/kernel/net/nfc/*\n"
+    "usr/include/llvm* usr/include/clang/*\n"
 )
 if "NoExtract = usr/share/locale/*" not in text:
     text = text.replace("[options]\n", "[options]\n" + line, 1)
