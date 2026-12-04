@@ -309,6 +309,9 @@ class Key5LinuxDesktopTests(unittest.TestCase):
         self.assertIn("NoExtract = usr/share/locale/*", build_script)
         self.assertIn("archiso syslinux mtools dosfstools xorriso squashfs-tools python gcc", build_script)
         self.assertNotIn("edk2-ovmf", build_script)
+        # boot speed: the EDD BIOS probe stalls early boot for tens of
+        # seconds on large ISOs / firmware without ACPI tables
+        self.assertIn("edd=off nowatchdog", build_script)
 
     def test_no_lvgl_dependency(self) -> None:
         for path in (REPO_ROOT / "key5linux").rglob("*.c"):

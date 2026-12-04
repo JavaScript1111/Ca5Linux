@@ -146,6 +146,38 @@ else:
 path.write_text(text, encoding="utf-8")
 PY
 
+echo "[3/7b] Tuning kernel command line for fast VM & real-hardware boot..."
+python3 - "${PROFILE_DIR}" <<'PYTUNE'
+import pathlib
+import sys
+
+profile = pathlib.Path(sys.argv[1])
+# edd=off     : skips the BIOS int13 EDD geometry probe, which on large
+#               ISO images / BIOSes without ACPI can stall early boot for
+#               tens of seconds (seen on real VM harnesses)
+# nowatchdog  : no NMI/soft-lockup watchdog timeouts to wait out in VMs
+params = "edd=off nowatchdog"
+
+patched = []
+for sub, prefix in (("syslinux", "APPEND "), ("grub", "linux ")):
+    d = profile / sub
+    if not d.is_dir():
+        continue
+    for cfg in sorted(d.glob("*.cfg")):
+        lines = cfg.read_text(encoding="utf-8").splitlines()
+        changed = False
+        for i, line in enumerate(lines):
+            # grub entries indent their "linux ..." lines inside menuentry
+            indent = line[: len(line) - len(line.lstrip())]
+            if line.lstrip().startswith(prefix) and params.split()[0] not in line:
+                lines[i] = indent + line.lstrip().rstrip() + " " + params
+                changed = True
+        if changed:
+            cfg.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            patched.append(f"{sub}/{cfg.name}")
+print("kernel cmdline tuned in: " + ", ".join(patched))
+PYTUNE
+
 echo "[4/7] Composing minimal Key5Linux package set (base + desktop, no releng rescue toolset)..."
 rm -f "${PROFILE_DIR}/packages.x86_64"
 for pkg_list in packages.base.x86_64 packages.x86_64; do
