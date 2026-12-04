@@ -18,7 +18,7 @@
 
 ## Возможности Key5Linux
 
-- **Основа Arch Linux (`x86_64`)**: полноценное окружение Arch Linux с `systemd`, `pacman`, `NetworkManager`, `iwd`, `dhcpcd`, `linux-firmware`, полным стеком GPU-драйверов (`mesa`, `libglvnd`, `vulkan-icd-loader`, `vulkan-intel`, `vulkan-radeon`, `vulkan-virtio`, `vulkan-swrast`, `xf86-video-*`) и компилятором `gcc`.
+- **Основа Arch Linux (`x86_64`)**: полноценное окружение Arch Linux с `systemd`, `pacman`, `NetworkManager`, `iwd`, `dhcpcd`, подобранным набором прошивок `linux-firmware-*` (Intel/AMD/NVIDIA GPU, Realtek/Broadcom/MediaTek WiFi; без Atheros и «прочего» ради веса) и полным стеком GPU-драйверов (`mesa`, `libglvnd`, `vulkan-icd-loader`, `vulkan-intel`, `vulkan-radeon`, `vulkan-virtio`, `vulkan-swrast`, `xf86-video-*`) и компилятором `gcc`.
 - **Интернет как в Arch Linux через кнопку из ObsinOS**: кнопка сети в правом трее панели задач открывает окно **`Arch Linux Network`** с авто-подключением проводного Ethernet (`Auto DHCP`), сканированием точек доступа (`Scan Wi-Fi` через `nmcli` / `iwctl`), подключением к сетям WPA2/WPA3 и проверкой DNS + TLS HTTPS (`Test Internet`).
 - **Рабочий стол полностью в стиле ObsinOS (без LVGL)**:
   - Перемещаемые окна с градиентным заголовком, сворачиванием (`_`), полноэкранным режимом (`[]` с кнопкой `+` сверху по центру для возврата) и плавной анимацией открытия.

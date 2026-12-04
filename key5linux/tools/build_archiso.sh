@@ -28,6 +28,17 @@ mkdir -p "${OUT_DIR}"
 echo "[2/7] Cloning upstream Arch Linux releng profile..."
 cp -a /usr/share/archiso/configs/releng "${PROFILE_DIR}"
 
+# Size trim inside the ISO rootfs: keep only en/ru/kk locales (Kazakh, Russian,
+# English), drop man pages, /usr/share/doc and the Python stdlib test/idle
+# suites - the live desktop never reads them. NoExtract patterns are evaluated
+# by pacman from last to first, so the negations below re-include the kept
+# locale directories. /usr/share/licenses is not touched (license rule).
+cat >> "${PROFILE_DIR}/pacman.conf" <<'EOF'
+
+# Key5Linux ISO size trim (locales: en/ru/kk only, no man/doc, no python tests)
+NoExtract = usr/share/locale/* !usr/share/locale/C* !usr/share/locale/en* !usr/share/locale/ru* !usr/share/locale/kk* usr/share/man/* usr/share/doc/* usr/lib/python3*/test/* usr/lib/python3*/idlelib/* usr/lib/python3*/turtledemo/* usr/lib/python3*/ensurepip/*
+EOF
+
 echo "[3/7] Applying Key5Linux identity while preserving Linux & Arch Linux copyrights..."
 python3 - "${PROFILE_DIR}/profiledef.sh" <<'PY'
 import pathlib, re, sys

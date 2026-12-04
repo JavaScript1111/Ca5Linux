@@ -11,7 +11,20 @@ dosfstools
 e2fsprogs
 intel-ucode
 linux
-linux-firmware
+# Curated linux-firmware subset instead of the meta package: drops the
+# linux-firmware-atheros (legacy Qualcomm Atheros WiFi) and
+# linux-firmware-other (misc/NPU/Mali/codec) subpackages for ISO weight.
+# Intel (GPU+WiFi), AMD, NVIDIA, Realtek, Broadcom, MediaTek, Cirrus, TI stay.
+linux-firmware-intel
+linux-firmware-amdgpu
+linux-firmware-radeon
+linux-firmware-nvidia
+linux-firmware-realtek
+linux-firmware-broadcom
+linux-firmware-mediatek
+linux-firmware-cirrus
+linux-firmware-ti
+linux-firmware-whence
 mkinitcpio
 mkinitcpio-archiso
 mtools

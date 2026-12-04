@@ -83,15 +83,25 @@ class Key5LinuxDesktopTests(unittest.TestCase):
 
         names = package_names(base_pkgs) | package_names(desktop_pkgs)
         # Essential boot/runtime packages stay present
-        for required in ("base", "linux", "linux-firmware", "mkinitcpio", "mkinitcpio-archiso",
+        for required in ("base", "linux", "mkinitcpio", "mkinitcpio-archiso",
                          "syslinux", "zsh", "networkmanager", "gcc"):
+            self.assertIn(required, names)
+        # Curated firmware subset (explicit subpackages, no meta package)
+        for required in ("linux-firmware-intel", "linux-firmware-amdgpu",
+                         "linux-firmware-radeon", "linux-firmware-nvidia",
+                         "linux-firmware-realtek", "linux-firmware-broadcom",
+                         "linux-firmware-mediatek", "linux-firmware-whence"):
             self.assertIn(required, names)
         # Upstream releng rescue/installer tooling must not be shipped
         for junk in ("archinstall", "arch-install-scripts", "clonezilla", "gparted", "testdisk",
                      "ddrescue", "fsarchiver", "partimage", "partclone", "memtest86+",
                      "memtest86+-efi", "cloud-init", "brltty", "espeakup", "grub", "refind",
                      "edk2-shell", "nbd", "nfs-utils", "mkinitcpio-nfs-utils", "openssh",
-                     "modemmanager", "open-vm-tools", "virtualbox-guest-utils-nox", "gpm"):
+                     "modemmanager", "open-vm-tools", "virtualbox-guest-utils-nox", "gpm",
+                     # the firmware meta package would re-pull atheros + other
+                     "linux-firmware",
+                     # trimmed firmware subpackages (legacy Atheros WiFi, misc NPU/Mali)
+                     "linux-firmware-atheros", "linux-firmware-other"):
             self.assertNotIn(junk, names)
 
         build_script = (REPO_ROOT / "key5linux/tools/build_archiso.sh").read_text(encoding="utf-8")
@@ -106,6 +116,15 @@ class Key5LinuxDesktopTests(unittest.TestCase):
             "HOOKS=(base udev microcode modconf memdisk archiso archiso_loop_mnt block filesystems keyboard)",
             build_script,
         )
+        # ISO size trim: locales limited to en/ru/kk, no man/doc, no python tests
+        self.assertIn("NoExtract = usr/share/locale/*", build_script)
+        self.assertIn("!usr/share/locale/en*", build_script)
+        self.assertIn("!usr/share/locale/ru*", build_script)
+        self.assertIn("!usr/share/locale/kk*", build_script)
+        self.assertIn("usr/share/man/*", build_script)
+        self.assertIn("usr/lib/python3*/test/*", build_script)
+        # licenses are never trimmed
+        self.assertNotIn("usr/share/licenses", build_script.split("NoExtract")[1].splitlines()[0])
         # fast compression: zstd for squashfs and initramfs instead of xz
         self.assertIn("'-comp' 'zstd'", build_script)
         self.assertIn('COMPRESSION="zstd"', build_script)

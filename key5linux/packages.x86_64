@@ -1,5 +1,5 @@
 # Extra official Arch Linux packages installed into Key5Linux live/installed OS
-linux-firmware
+# (firmware lives in packages.base.x86_64 - no duplicate meta package here)
 networkmanager
 wpa_supplicant
 iwd

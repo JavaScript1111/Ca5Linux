@@ -210,6 +210,36 @@ jobs:
         run: |
           bash key5linux/tools/qemu_boot_smoke.sh key5linux.iso
 
+      - name: ISO rootfs size report
+        run: |
+          sudo apt-get install -y --no-install-recommends squashfs-tools >/dev/null 2>&1 || sudo apt-get update -q && sudo apt-get install -y --no-install-recommends squashfs-tools
+          sudo mkdir -p /mnt/key5iso
+          sudo mount -o loop,ro key5linux.iso /mnt/key5iso
+          unsquashfs -ll /mnt/key5iso/airootfs.sfs > /tmp/rootfs-listing.txt
+          sudo umount /mnt/key5iso
+          python3 - <<'PY'
+          import re
+          from collections import defaultdict
+
+          totals = defaultdict(int)
+          pat = re.compile(r"^\S+\s+\S+\s+(\d+)\s+\S+\s+\S+\s+(\S+)")
+          for line in open("/tmp/rootfs-listing.txt", errors="replace"):
+              m = pat.match(line)
+              if not m:
+                  continue
+              size, path = int(m.group(1)), m.group(2)
+              path = path.rsplit(" -> ", 1)[0].lstrip("/")
+              top = "/".join(path.split("/")[:3])
+              totals[top] += size
+          top = sorted(totals.items(), key=lambda kv: -kv[1])[:10]
+          for path, sz in top:
+              print(f"::notice::ROOTFS {path} = {sz / 1024 / 1024:.1f} MB")
+          kept = totals.get("usr/lib/firmware", 0)
+          loc = totals.get("usr/share/locale", 0)
+          man = totals.get("usr/share/man", 0)
+          print(f"::notice::ROOTFS firmware={kept / 1024 / 1024:.0f}MB locale={loc / 1024 / 1024:.1f}MB man={man / 1024 / 1024:.1f}MB")
+          PY
+
       - name: Upload ISO & 64-bit previews
         uses: actions/upload-artifact@v7
         with:
