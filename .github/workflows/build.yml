@@ -207,8 +207,12 @@ jobs:
           bash key5linux/tools/qemu_boot_smoke.sh key5linux.iso
 
       - name: ISO rootfs size report
+        continue-on-error: true # informational only
         run: |
-          sudo apt-get install -y --no-install-recommends squashfs-tools >/dev/null 2>&1 || sudo apt-get update -q && sudo apt-get install -y --no-install-recommends squashfs-tools
+          if ! command -v unsquashfs >/dev/null 2>&1; then
+            sudo apt-get update -q
+            sudo apt-get install -y --no-install-recommends squashfs-tools
+          fi
           sudo mkdir -p /mnt/key5iso
           sudo mount -o loop,ro key5linux.iso /mnt/key5iso
           unsquashfs -ll /mnt/key5iso/airootfs.sfs > /tmp/rootfs-listing.txt
