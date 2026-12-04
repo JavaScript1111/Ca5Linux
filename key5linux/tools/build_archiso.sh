@@ -17,7 +17,7 @@ if [ ! -d /etc/pacman.d/gnupg/private-keys-v1.d ]; then
     pacman-key --populate archlinux
 fi
 pacman -Syu --noconfirm --needed \
-    archiso syslinux mtools dosfstools xorriso squashfs-tools python gcc
+    archiso syslinux mtools dosfstools xorriso squashfs-tools python gcc sdl2
 
 PROFILE_DIR="/tmp/key5-archiso-profile"
 WORK_DIR="/tmp/key5-archiso-work"
@@ -126,9 +126,16 @@ COMPRESSION="zstd"
 HOOKS_EOF
 
 mkdir -p "${PROFILE_DIR}/airootfs/usr/lib/key5linux/key5linux"
-cp -a "${REPO_ROOT}/key5linux/__init__.py" "${PROFILE_DIR}/airootfs/usr/lib/key5linux/key5linux/"
-cp -a "${REPO_ROOT}/key5linux/desktop" "${PROFILE_DIR}/airootfs/usr/lib/key5linux/key5linux/"
-cp -a "${REPO_ROOT}/key5linux/gpu" "${PROFILE_DIR}/airootfs/usr/lib/key5linux/key5linux/"
+# Native C11 desktop: engine + shell + SDL front-end compiled as one binary.
+# The former python/pygame desktop is gone from the OS image entirely.
+mkdir -p "${PROFILE_DIR}/airootfs/usr/bin"
+gcc -std=c11 -O3 -msse4.1 -ftree-vectorize -pthread -Wall -Wextra -Wno-unused-function \
+    -I"${REPO_ROOT}/key5linux/gpu" -I"${REPO_ROOT}/key5linux/desktop" \
+    "${REPO_ROOT}/key5linux/gpu/key5gpu64.c" \
+    "${REPO_ROOT}/key5linux/desktop/key5shell.c" \
+    "${REPO_ROOT}/key5linux/desktop/key5desktop_main.c" \
+    -o "${PROFILE_DIR}/airootfs/usr/bin/key5linux-desktop" \
+    -ldl -lm $(sdl2-config --cflags --libs 2>/dev/null || echo -lSDL2)
 
 echo "      Compiling native Key5GPU-64 engine (libkey5gpu64.so, 64-bit RGBA16F / RGBA16)..."
 gcc -std=c11 -O3 -msse4.1 -ftree-vectorize -fPIC -shared -pthread -Wall -Wextra -Werror \

@@ -27,9 +27,7 @@ vulkan-radeon
 vulkan-virtio
 vulkan-swrast
 sdl2
-python
-python-pygame
-python-pillow
+# The desktop itself is native C11 (desktop/key5shell.c); no python in the OS
 ttf-montserrat
 ttf-dejavu
 gcc

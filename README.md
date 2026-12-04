@@ -8,7 +8,7 @@
 
 ## Графический движок `Key5GPU-64` (GPU + 64-битный цвет)
 
-Весь интерфейс рабочего стола и все приложения рендерятся через нативную C11-библиотеку [`key5linux/gpu/key5gpu64.c`](key5linux/gpu/key5gpu64.c) (`libkey5gpu64.so`, компиляция `-O3 -msse4.1 -ftree-vectorize -pthread`), заменяющую медленный CPU-рендеринг `pygame`/`Pillow`:
+Весь интерфейс рабочего стола и все приложения рендерятся через нативную C11-библиотеку [`key5linux/gpu/key5gpu64.c`](key5linux/gpu/key5gpu64.c) (`libkey5gpu64.so`, компиляция `-O3 -msse4.1 -ftree-vectorize -pthread`), заменяющую медленный CPU-рендеринг `нативным C-рендерером`/`Pillow`:
 
 - **64-битный цвет (`64 bits per pixel`)**: каждый пиксель представлен 4×16-битными каналами (`VK_FORMAT_R16G16B16A16_UNORM` на GPU и `uint16_t[4]` `0..65535` на канал в тайловом буфере), включая 64-битную интерполяцию обоев, вертикальных градиентов, альфа-смешивания и сглаженных SDF-границ, с дизерингом **IGN (Interleaved Gradient Noise)** при выводе на 8-битные мониторы и прямой выгрузкой в честный **64-битный PNG** (`16-bit/channel RGBA`, `--screenshot64`).
 - **Аппаратный GPU-конвейер на Arch Linux — Vulkan (единственный GPU-бэкенд)**: динамическая загрузка `libvulkan.so.1` (`vulkan-icd-loader` + драйверы `vulkan-radeon` / `vulkan-intel` / `vulkan-virtio` / `vulkan-swrast` из `mesa`) с рендерингом всего кадра UI за **1 инстансированный вызов `vkCmdDraw`** (SPIR-V SDF Uber-Shader, инстансы читаются напрямую из SSBO) в 64-битную цель `VK_FORMAT_R16G16B16A16_UNORM` с последующим resolve-проходом и IGN-дизерингом в RGBA8. Шейдеры — в [`key5linux/gpu/shaders/`](key5linux/gpu/shaders), прекомпилированный SPIR-V — в [`key5linux/gpu/key5gpu64_spirv.h`](key5linux/gpu/key5gpu64_spirv.h).
@@ -18,6 +18,8 @@
 
 ## Возможности Key5Linux
 
+- **Нативный C11-десктоп без python**: оконный менеджер, панель задач, 8 приложений и модалки —
+  один бинарник `key5linux-desktop` (C11 + SDL2 + Key5GPU-64, шрифты stb_truetype в /usr/share/key5linux/assets/fonts).
 - **Основа Arch Linux (`x86_64`)**: полноценное окружение Arch Linux с `systemd`, `pacman`, `NetworkManager`, `iwd`, `dhcpcd`, подобранным набором прошивок `linux-firmware-*` (Intel/AMD/NVIDIA GPU, Realtek/Broadcom/MediaTek WiFi; без Atheros и «прочего» ради веса) и полным стеком GPU-драйверов (`mesa`, `libglvnd`, `vulkan-icd-loader`, `vulkan-intel`, `vulkan-radeon`, `vulkan-virtio`, `vulkan-swrast`, `xf86-video-*`) и компилятором `gcc`.
 - **Интернет как в Arch Linux через кнопку из ObsinOS**: кнопка сети в правом трее панели задач открывает окно **`Arch Linux Network`** с авто-подключением проводного Ethernet (`Auto DHCP`), сканированием точек доступа (`Scan Wi-Fi` через `nmcli` / `iwctl`), подключением к сетям WPA2/WPA3 и проверкой DNS + TLS HTTPS (`Test Internet`).
 - **Рабочий стол полностью в стиле ObsinOS (без LVGL)**:
