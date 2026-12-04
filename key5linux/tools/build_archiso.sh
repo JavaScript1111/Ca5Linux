@@ -59,7 +59,13 @@ line = (
     # both "clang t.c" (default libgcc) and the desktop's
     # --rtlib=compiler-rt link path keep working. CI chroot-compiles a real
     # program from the built rootfs to guard this list.
-    "usr/bin/clang-* usr/bin/clang++-* usr/bin/c-index-test usr/bin/git-clang-format "
+    # NOTE: /usr/bin/clang is a symlink to the real versioned driver
+    # (clang-23), so the versioned name must be re-included after the
+    # broad usr/bin/clang-* tool drop, or the compiler vanishes.
+    "usr/bin/clang-* !usr/bin/clang-[0-9]* usr/bin/clangd usr/bin/diagtool "
+    "usr/bin/hmaptool usr/bin/amdgpu-arch usr/bin/nvptx-arch usr/bin/offload-arch "
+    "usr/bin/analyze-build usr/bin/intercept-build usr/bin/run-clang-tidy* "
+    "usr/bin/find-all-symbols usr/bin/c-index-test usr/bin/git-clang-format "
     "usr/bin/scan-build* usr/bin/scan-view* "
     "usr/bin/llvm-* !usr/bin/llvm-symbolizer* usr/bin/FileCheck usr/bin/count "
     "usr/bin/not usr/bin/lit* usr/bin/llc usr/bin/lli* usr/bin/opt usr/bin/dsymutil "
@@ -68,9 +74,16 @@ line = (
     "usr/bin/UnicodeNameMappingGenerator usr/bin/reduce-chunk-list usr/bin/modularize "
     "usr/bin/pp-trace usr/lib/libclang.so* usr/share/clang/* usr/share/opt-viewer/* "
     "usr/lib/cmake/* "
-    "usr/lib/clang/*/bin/* usr/lib/clang/*/lib/i386-pc-linux-gnu/* "
-    "usr/lib/clang/*/lib/linux/* "
-    "!usr/lib/clang/*/lib/linux/clang_rt.crt*-x86_64.o "
+    # compiler-rt ships three lib layouts (i386-pc-linux-gnu/,
+    # x86_64-pc-linux-gnu/ and lib/linux/); keep only the x86_64
+    # builtins + crt objects from whichever layout clang's driver
+    # resolves, drop every sanitizer/fuzzer/offload runtime
+    "usr/lib/clang/*/bin/* usr/lib/clang/*/lib/* "
+    "!usr/lib/clang/*/lib/x86_64-pc-linux-gnu/libclang_rt.builtins.a "
+    "!usr/lib/clang/*/lib/x86_64-pc-linux-gnu/clang_rt.crtbegin.o "
+    "!usr/lib/clang/*/lib/x86_64-pc-linux-gnu/clang_rt.crtend.o "
+    "!usr/lib/clang/*/lib/linux/clang_rt.crtbegin-x86_64.o "
+    "!usr/lib/clang/*/lib/linux/clang_rt.crtend-x86_64.o "
     "!usr/lib/clang/*/lib/linux/libclang_rt.builtins-x86_64.a "
     "usr/bin/gcc usr/bin/g++ usr/bin/c++ usr/bin/cpp usr/bin/gfortran* "
     "usr/bin/gcc-[0-9]* usr/bin/g++-[0-9]* usr/bin/cpp-[0-9]* usr/bin/gcov* "

@@ -304,8 +304,8 @@ jobs:
           sudo test -x /tmp/k5-rootfs/usr/bin/ld.lld || fail "/usr/bin/ld.lld missing from rootfs"
           sudo test ! -e /tmp/k5-rootfs/usr/bin/python || fail "python survived the NoExtract trim"
           sudo test ! -e /tmp/k5-rootfs/usr/bin/c-index-test || fail "c-index-test survived the trim"
-          BUILTINS="$(sudo find /tmp/k5-rootfs/usr/lib/clang -name 'libclang_rt.builtins-x86_64.a' | head -n1)"
-          CRTBEGIN="$(sudo find /tmp/k5-rootfs/usr/lib/clang -name 'clang_rt.crtbegin-x86_64.o' | head -n1)"
+          BUILTINS="$(sudo find /tmp/k5-rootfs/usr/lib/clang -name 'libclang_rt.builtins*.a' -size +0 | head -n1)"
+          CRTBEGIN="$(sudo find /tmp/k5-rootfs/usr/lib/clang -name 'clang_rt.crtbegin*' -size +0 | head -n1)"
           [ -n "${BUILTINS}" ] || fail "libclang_rt.builtins-x86_64.a missing (NoExtract re-include broken)"
           [ -n "${CRTBEGIN}" ] || fail "clang_rt.crtbegin-x86_64.o missing (NoExtract re-include broken)"
 
