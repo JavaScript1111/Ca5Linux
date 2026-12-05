@@ -211,6 +211,54 @@ jobs:
         run: |
           bash key5linux/tools/qemu_boot_smoke.sh key5linux.iso
 
+      - name: Verify boot loader configs baked into the ISO
+        run: |
+          if ! command -v bsdtar >/dev/null 2>&1; then
+            sudo apt-get update -q
+            sudo apt-get install -y --no-install-recommends libarchive-tools
+          fi
+          SYSCFG="$(bsdtar -xOf key5linux.iso boot/syslinux/archiso_sys-linux.cfg)"
+          echo "${SYSCFG}" | grep -q 'edd=off' \
+            || { echo "::error::edd=off missing from the ISO syslinux APPEND"; exit 1; }
+          echo "${SYSCFG}" | grep -q 'noapic nolapic' \
+            || { echo "::error::safe-mode entry (noapic nolapic) missing from the ISO syslinux config"; exit 1; }
+          echo "${SYSCFG}" | grep '^APPEND' | while IFS= read -r l; do
+            echo "::warning::ISO syslinux APPEND: ${l}"
+          done
+
+      - name: Legacy no-ACPI boot test (custom VM harness repro + safe-mode flags)
+        run: |
+          if ! command -v bsdtar >/dev/null 2>&1; then
+            sudo apt-get update -q
+            sudo apt-get install -y --no-install-recommends libarchive-tools
+          fi
+          # Scenario A: default boot entry on a machine whose firmware
+          # provides no ACPI tables at all - the same class as the custom
+          # harness that stalls right after the MCE line. Reproduction is
+          # informational: a failure here documents the broken-firmware
+          # behavior, it must not fail the build.
+          if QEMU_SMOKE_TIMEOUT=210 QEMU_MACHINE="pc,acpi=off" QEMU_SMP=2 \
+             QEMU_REQUIRE_BOOT_OK=1 bash key5linux/tools/qemu_boot_smoke.sh key5linux.iso \
+             > /tmp/legacyA.log 2>&1; then
+            echo "::warning::LEGACY-A PASS: default entry boots on a no-ACPI machine"
+          else
+            echo "::warning::LEGACY-A no full boot on no-ACPI machine (default entry) - tail:"
+            tail -n 20 /tmp/legacyA.log || true
+          fi
+          # Scenario B: the shipped safe-mode flags must boot on the same
+          # broken-firmware machine - this is the contract for the
+          # 'Key5Linux safe mode' boot entry.
+          if QEMU_SMOKE_TIMEOUT=210 QEMU_MACHINE="pc,acpi=off" QEMU_SMP=2 \
+             QEMU_REQUIRE_BOOT_OK=1 QEMU_EXTRA_APPEND="noapic nolapic" \
+             bash key5linux/tools/qemu_boot_smoke.sh key5linux.iso \
+             > /tmp/legacyB.log 2>&1; then
+            echo "::warning::LEGACY-B PASS: safe-mode (noapic nolapic) boots on a no-ACPI machine"
+          else
+            echo "::error::LEGACY-B FAIL: safe-mode flags did not boot on a no-ACPI machine"
+            tail -n 25 /tmp/legacyB.log || true
+            exit 1
+          fi
+
       - name: ISO rootfs size report
         continue-on-error: true # informational only
         run: |

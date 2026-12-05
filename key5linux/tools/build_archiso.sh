@@ -178,6 +178,38 @@ for sub, prefix in (("syslinux", "APPEND "), ("grub", "linux ")):
             cfg.write_text("\n".join(lines) + "\n", encoding="utf-8")
             patched.append(f"{sub}/{cfg.name}")
 print("kernel cmdline tuned in: " + ", ".join(patched))
+
+# Safe-mode boot entry for legacy VMs / firmware without ACPI tables (seen
+# in the wild: custom harnesses where the default entry stalls right after
+# the MCE init line). noapic forces legacy PIC interrupts, nolapic also
+# drops SMP/APIC setup entirely - the classic combination that keeps
+# broken or ancient firmware booting. Real hardware keeps using the
+# default entry, so nothing changes for it.
+sys_cfg = profile / "syslinux" / "archiso_sys-linux.cfg"
+if sys_cfg.is_file():
+    lines = sys_cfg.read_text(encoding="utf-8").splitlines()
+    linux_line = next((l.strip() for l in lines if l.strip().startswith("LINUX ")), None)
+    initrd_line = next((l.strip() for l in lines if l.strip().startswith("INITRD ")), None)
+    append_line = next((l.strip() for l in lines if l.strip().startswith("APPEND ")), None)
+    if linux_line and initrd_line and append_line and not any("archsafe" in l for l in lines):
+        safe_entry = [
+            "",
+            "LABEL archsafe",
+            "TEXT HELP",
+            "Safe mode for legacy VMs and firmware without ACPI tables:",
+            "legacy PIC interrupts, uniprocessor boot. Use this entry if the",
+            "default one stalls during early boot (e.g. right after the MCE line).",
+            "ENDTEXT",
+            "MENU LABEL Key5Linux safe mode (legacy VM / no ACPI)",
+            linux_line,
+            initrd_line,
+            append_line + " noapic nolapic",
+            "",
+        ]
+        lines.extend(safe_entry)
+        sys_cfg.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        patched.append("syslinux/archiso_sys-linux.cfg (safe-mode entry)")
+print("kernel cmdline tuned in: " + ", ".join(patched))
 PYTUNE
 
 echo "::warning::BUILD_STAGE 4/7 start"

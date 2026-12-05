@@ -315,6 +315,12 @@ class Key5LinuxDesktopTests(unittest.TestCase):
         # boot speed: the EDD BIOS probe stalls early boot for tens of
         # seconds on large ISOs / firmware without ACPI tables
         self.assertIn("edd=off nowatchdog", build_script)
+        # safe-mode boot entry for legacy VMs / firmware without ACPI
+        self.assertIn("LABEL archsafe", build_script)
+        self.assertIn("noapic nolapic", build_script)
+        smoke_script = (REPO_ROOT / "key5linux" / "tools" / "qemu_boot_smoke.sh").read_text(encoding="utf-8")
+        self.assertIn("QEMU_MACHINE", smoke_script)
+        self.assertIn("QEMU_EXTRA_APPEND", smoke_script)
         # lean-OS contract: Bluetooth fully removed (firmware + kernel
         # stack), pre-2013 Intel WiFi firmware dropped, compiler trimmed to
         # a C11/x86_64-only toolchain, root shell switched zsh -> bash.
