@@ -65,13 +65,21 @@ if [ -n "${QEMU_EXTRA_APPEND:-}" ]; then
         echo "[ERROR] bsdtar (libarchive-tools) is required for direct-kernel mode." >&2
         exit 2
     fi
-    bsdtar -x -f "${IMAGE}" -C "${KDIR}" \
-        arch/boot/x86_64/vmlinuz-linux arch/boot/x86_64/initramfs-linux.img
+    # the image names depend on the kernel package in the ISO: the trimmed
+    # kernel installs vmlinuz-linux-key5 / initramfs-linux-key5.img instead
+    # of the stock vmlinuz-linux / initramfs-linux.img
+    KFILE="$(bsdtar -t -f "${IMAGE}" 2>/dev/null | grep -E "arch/boot/x86_64/vmlinuz-" | head -n 1)"
+    IFILE="$(bsdtar -t -f "${IMAGE}" 2>/dev/null | grep -E "arch/boot/x86_64/initramfs-" | head -n 1)"
+    if [ -z "${KFILE}" ] || [ -z "${IFILE}" ]; then
+        echo "[ERROR] no kernel/initramfs image found in ${IMAGE}" >&2
+        exit 2
+    fi
+    bsdtar -x -f "${IMAGE}" -C "${KDIR}" "${KFILE}" "${IFILE}"
     # ISO9660 primary volume descriptor: volume id at byte 16*2048+40, 32 bytes
     VOL_ID="$(dd if="${IMAGE}" bs=1 skip=32804 count=32 2>/dev/null | tr -d ' ')"
     APPEND="archisobasedir=arch archisolabel=${VOL_ID} edd=off nowatchdog ${QEMU_EXTRA_APPEND}"
-    BOOT_ARGS=(-kernel "${KDIR}/arch/boot/x86_64/vmlinuz-linux"
-               -initrd "${KDIR}/arch/boot/x86_64/initramfs-linux.img"
+    BOOT_ARGS=(-kernel "${KDIR}/${KFILE}"
+               -initrd "${KDIR}/${IFILE}"
                -append "${APPEND}")
     BOOT_DESC="direct kernel boot [${APPEND}]"
 fi

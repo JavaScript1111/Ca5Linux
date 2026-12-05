@@ -197,9 +197,21 @@ jobs:
           path: key5-kernel-pkg
           key: ${{ steps.ckey.outputs.key }}
 
+      # ccache is restored (and SAVED - actions/cache saves in its post
+      # phase even when a later step fails or times out) independently of
+      # the build result, so an interrupted compile still warms the next one
+      - name: Restore the kernel compiler cache
+        if: steps.kcache.outputs.cache-hit != 'true'
+        uses: actions/cache@v6
+        with:
+          path: .cache/key5-ccache
+          key: key5-kernel-ccache-${{ steps.ckey.outputs.key }}
+          restore-keys: |
+            key5-kernel-ccache-
+
       - name: Build the trimmed kernel from the upstream source
         if: steps.kcache.outputs.cache-hit != 'true'
-        timeout-minutes: 75
+        timeout-minutes: 170
         run: |
           mkdir -p key5-kernel-pkg .cache/key5-ccache
           docker run --rm \
@@ -212,13 +224,6 @@ jobs:
             bash key5linux/tools/build_kernel.sh /out
           # docker writes as root; hand ownership back for cache & artifact
           sudo chown -R "$(id -u):$(id -g)" key5-kernel-pkg .cache/key5-ccache 2>/dev/null || true
-
-      - name: Also cache the compiler cache (partial rebuilds)
-        if: steps.kcache.outputs.cache-hit != 'true'
-        uses: actions/cache@v6
-        with:
-          path: .cache/key5-ccache
-          key: key5-kernel-ccache-${{ steps.ckey.outputs.key }}
 
       - name: Summarize kernel package
         run: |
@@ -308,6 +313,28 @@ jobs:
           echo "${SYSCFG}" | grep '^APPEND' | while IFS= read -r l; do
             echo "::warning::ISO syslinux APPEND: ${l}"
           done
+          # Every vmlinuz-*/initramfs-* file referenced by any boot-loader
+          # entry (syslinux, grub, systemd-boot) must actually exist in the
+          # ISO - catches the "entry points at a kernel image that was never
+          # installed" class of breakage (stock linux vs linux-key5 names).
+          ISO_LIST="$(bsdtar -t -f key5linux.iso)"
+          REFS="$(for CFGISO in boot/syslinux/archiso_sys-linux.cfg boot/grub/archiso_grub.cfg boot/grub/loopback.cfg efiboot/loader/entries/archiso-x86_64.conf; do
+            bsdtar -xOf key5linux.iso "${CFGISO}" 2>/dev/null \
+              | sed -nE 's/^(LINUX|INITRD|linux|initrd) \//p' \
+              | grep -E "vmlinuz-|initramfs-" || true
+          done | sort -u)"
+          MISSING=0
+          while IFS= read -r ref; do
+            [ -n "${ref}" ] || continue
+            if ! grep -qxF "${ref}" <<<"${ISO_LIST}"; then
+              echo "::error::boot entry references a file missing from the ISO: ${ref}"
+              MISSING=1
+            fi
+          done <<<"${REFS}"
+          if [ "${MISSING}" -ne 0 ]; then
+            exit 1
+          fi
+          echo "All boot-loader kernel/initramfs references exist in the ISO"
 
       - name: Legacy no-ACPI boot test (custom VM harness repro + safe-mode flags)
         run: |

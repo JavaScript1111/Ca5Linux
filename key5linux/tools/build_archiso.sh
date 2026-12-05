@@ -266,6 +266,47 @@ if [ "${KEY5_REPO_ON}" != "yes" ]; then
     echo "[Key5Linux] custom kernel repository not available - falling back to the distro 'linux' package"
 fi
 
+# The custom kernel package installs vmlinuz-linux-key5 /
+# initramfs-linux-key5.img - but the upstream releng boot-loader entries
+# reference vmlinuz-linux / initramfs-linux.img. Rewrite them (syslinux,
+# grub, systemd-boot loader entries), or every boot entry in the ISO would
+# point at files that do not exist.
+if [ "${KEY5_REPO_ON}" = "yes" ]; then
+    python3 - "${PROFILE_DIR}" <<'PYIMG'
+import pathlib
+import re
+import sys
+
+profile = pathlib.Path(sys.argv[1])
+
+targets = [
+    (profile / "syslinux", "*.cfg"),
+    (profile / "grub", "*.cfg"),
+    (profile / "efiboot" / "loader" / "entries", "*.conf"),
+]
+
+# 'vmlinuz-linux' is a prefix of 'vmlinuz-linux-key5' - keep the rewrite
+# idempotent with a negative lookahead (safe to run more than once)
+vml = re.compile(r"vmlinuz-linux(?!-key5)")
+ird = "initramfs-linux.img"
+
+patched = []
+for d, pat in targets:
+    if not d.is_dir():
+        continue
+    for cfg in sorted(d.glob(pat)):
+        orig = cfg.read_text(encoding="utf-8")
+        text = vml.sub("vmlinuz-linux-key5", orig)
+        text = text.replace(ird, "initramfs-linux-key5.img")
+        if text != orig:
+            cfg.write_text(text, encoding="utf-8")
+            patched.append(str(cfg.relative_to(profile)))
+print("boot loader entries rewritten for linux-key5: "
+      + (", ".join(patched) or "none"))
+PYIMG
+    echo "::warning::KERNEL-IMAGES boot entries now reference vmlinuz-linux-key5"
+fi
+
 rm -f "${PROFILE_DIR}/packages.x86_64"
 for pkg_list in packages.base.x86_64 packages.x86_64; do
     while IFS= read -r line; do
