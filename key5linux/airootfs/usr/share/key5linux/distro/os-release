@@ -1,0 +1,9 @@
+NAME="Key5Linux"
+PRETTY_NAME="Key5Linux"
+ID=key5linux
+ID_LIKE=arch
+BUILD_ID=rolling
+ANSI_COLOR="38;2;183;164;218"
+HOME_URL="https://github.com/JavaScript1111/Ca5Linux"
+DOCUMENTATION_URL="https://wiki.archlinux.org/"
+LOGO=archlinux-logo

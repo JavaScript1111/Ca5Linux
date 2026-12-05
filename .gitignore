@@ -118,11 +118,19 @@ modules.order
 !.editorconfig
 !.get_maintainer.ignore
 !.gitattributes
+!.github
+!.github/**
 !.gitignore
 !.kunitconfig
 !.mailmap
 !.pylintrc
 !.rustfmt.toml
+!key5linux/airootfs/root/.xinitrc
+
+# Key5Linux generated bootable images and Python caches
+/key5linux.iso
+/key5linux.img
+__pycache__/
 
 #
 # Generated include files

@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=Key5Linux Desktop
+Comment=Key5Linux Fluent Desktop Environment on Arch Linux (no LVGL)
+Exec=/usr/bin/key5linux-desktop
+Type=Application
+DesktopNames=Key5Linux

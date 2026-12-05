@@ -1,0 +1,540 @@
+name: Build Key5Linux ISO
+
+on:
+  push:
+    branches: [ main, master, 'arena/**' ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+concurrency:
+  group: key5linux-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  desktop-tests:
+    name: Desktop & Key5GPU-64 regression tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+
+      - name: Install test dependencies
+        run: |
+          sudo apt-get update -o Acquire::Retries=5 -o Acquire::http::Timeout=30
+          command -v gcc >/dev/null 2>&1 || sudo apt-get install -y gcc
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1
+          python3 -m venv .venv-ci 2>/dev/null || { sudo apt-get install -y python3-venv; python3 -m venv .venv-ci; }
+
+      - name: Vulkan engine probe (C-level, lavapipe)
+        run: |
+          make -C key5linux gpu-lib
+          cat > /tmp/vkprobe.c <<'EOF'
+          #include <stdio.h>
+          #include <string.h>
+          #include "key5gpu64.h"
+
+          #define W 1280
+          #define H 720
+          static uint16_t wp16[W * H * 4];
+          static uint8_t atlas8[2048 * 1024 * 4];
+          static uint16_t out16[W * H * 4];
+          static uint8_t out8[W * H * 4];
+
+          static void fill_wp_gradient(int w, int h, uint16_t* wp) {
+              for (int y = 0; y < h; ++y)
+                  for (int x = 0; x < w; ++x) {
+                      int i = (y * w + x) * 4;
+                      wp[i+0] = 0;
+                      wp[i+1] = (uint16_t)(y * 90);
+                      wp[i+2] = (uint16_t)(65535 - y * 90);
+                      wp[i+3] = 65535;
+                  }
+          }
+
+          static Key5Instance64 mk_box(void) {
+              Key5Instance64 i;
+              memset(&i, 0, sizeof(i));
+              i.x = 10; i.y = 10; i.w = 80; i.h = 100;
+              i.clip_x1 = 0; i.clip_y1 = 0; i.clip_x2 = W; i.clip_y2 = H;
+              i.top_rgba[0] = 1000;  i.top_rgba[1] = 20000; i.top_rgba[2] = 40000; i.top_rgba[3] = 65535;
+              i.bot_rgba[0] = 3000;  i.bot_rgba[1] = 20000; i.bot_rgba[2] = 40000; i.bot_rgba[3] = 65535;
+              i.brd_rgba[3] = 65535;
+              return i;
+          }
+
+          static void report(const char* tag, Key5Renderer64* r) {
+              /* box at (40,20) expected ~(1200,20000,40000);
+               * wallpaper top row ~(0,450,65085) vs bottom row ~(0,64260,1275) */
+              int b = (20 * W + 40) * 4;
+              int t = (5 * W + 600) * 4;
+              int bm = ((H - 6) * W + 600) * 4;
+              printf("%s BOX=(%u,%u,%u) WPTOP=(%u,%u,%u) WPBOT=(%u,%u,%u) HW=%d\n", tag,
+                     out16[b], out16[b+1], out16[b+2],
+                     out16[t], out16[t+1], out16[t+2],
+                     out16[bm], out16[bm+1], out16[bm+2],
+                     key5_renderer_is_hw_gpu(r));
+          }
+
+          static void render_one(Key5Renderer64* r, const Key5Instance64* inst, int use8) {
+              memset(out16, 0, sizeof(out16));
+              if (use8) memset(out8, 0, sizeof(out8));
+              key5_renderer_render(r, inst, 1, use8 ? out8 : NULL, out16);
+          }
+
+          int main(void) {
+              fill_wp_gradient(W, H, wp16);
+              memset(atlas8, 0, sizeof(atlas8));
+              /* 4x4 opaque white block at atlas (100,100) for the glyph test */
+              for (int y = 100; y < 104; ++y)
+                  for (int x = 100; x < 104; ++x) {
+                      uint8_t* px = &atlas8[(y * 2048 + x) * 4];
+                      px[0] = 255; px[1] = 255; px[2] = 255; px[3] = 255;
+                  }
+
+              Key5Instance64 box = mk_box();
+
+              { Key5Renderer64* r = key5_renderer_create(W, H, 1);
+                key5_renderer_set_wallpaper64(r, wp16, W, H);
+                key5_renderer_update_atlas(r, atlas8, 2048, 1024, 0, 1024);
+                render_one(r, &box, 0);
+                report("P1_full_scenario", r);
+
+                /* glyph-style atlas instance: 4x4 block drawn at (12,12) */
+                Key5Instance64 g;
+                memset(&g, 0, sizeof(g));
+                g.x = 10; g.y = 10; g.w = 4; g.h = 4;
+                g.clip_x1 = 0; g.clip_y1 = 0; g.clip_x2 = W; g.clip_y2 = H;
+                g.uv_x1 = 100.0f / 2048.0f; g.uv_y1 = 100.0f / 1024.0f;
+                g.uv_x2 = 104.0f / 2048.0f; g.uv_y2 = 104.0f / 1024.0f;
+                g.top_rgba[0] = 0; g.top_rgba[1] = 40000; g.top_rgba[2] = 0; g.top_rgba[3] = 65535;
+                g.kind = 2; /* KEY5_PRIM_ATLAS */
+                render_one(r, &g, 0);
+                int gp = (12 * W + 12) * 4;
+                printf("P2_GLYPH=(%u,%u,%u)\n", out16[gp], out16[gp+1], out16[gp+2]);
+
+                /* second frame in a row on the same renderer */
+                render_one(r, &box, 1);
+                report("P3_second_frame", r);
+                key5_renderer_destroy(r); }
+
+              /* RGBA8 scanout orientation must match the 16-bit frame */
+              { Key5Renderer64* r = key5_renderer_create(W, H, 1);
+                key5_renderer_set_wallpaper64(r, wp16, W, H);
+                key5_renderer_update_atlas(r, atlas8, 2048, 1024, 0, 1024);
+                render_one(r, &box, 1);
+                int t8 = (5 * W + 600) * 4;
+                int b8 = ((H - 6) * W + 600) * 4;
+                int bx8 = (20 * W + 40) * 4;
+                printf("P4_SCANOUT BOX=(%u,%u,%u) WPTOP=(%u,%u,%u) WPBOT=(%u,%u,%u)\n",
+                       out8[bx8], out8[bx8+1], out8[bx8+2],
+                       out8[t8], out8[t8+1], out8[t8+2],
+                       out8[b8], out8[b8+1], out8[b8+2]);
+                key5_renderer_destroy(r); }
+              return 0;
+          }
+          EOF
+          gcc -std=c11 -I key5linux/gpu /tmp/vkprobe.c build/libkey5gpu64.so -o /tmp/vkprobe -ldl -lm
+          /tmp/vkprobe 2>&1 | while IFS= read -r line; do
+            printf '::notice::%s\n' "${line:0:200}"
+          done
+
+      - name: Build Key5GPU-64 engine & run desktop regression tests
+        env:
+          # lavapipe (mesa-vulkan-drivers) exercises the real Vulkan backend in CI
+          KEY5_REQUIRE_VULKAN: "1"
+        run: |
+          set +e
+          make -C key5linux PYTHON="$PWD/.venv-ci/bin/python" gpu-lib test 2>&1 | tee /tmp/key5-test.log
+          rc="${PIPESTATUS[0]}"
+          if [ "${rc}" -ne 0 ]; then
+            grep -oE "Vulkan init failed at [a-zA-Z_]+:[0-9]+|FAIL: [A-Za-z0-9_.]+|ERROR: [A-Za-z0-9_.]+|Segmentation fault" /tmp/key5-test.log \
+              | sort | uniq -c | while read -r cnt msg; do
+                printf '::error::%s (count: %s)\n' "${msg:0:200}" "$cnt"
+              done
+            exit 1
+          fi
+
+  custom-kernel:
+    name: Key5 trimmed kernel build (linux-key5)
+    # The kernel is compiled from the upstream source with the Key5 cut list
+    # (kernel/config.fragment). The result is cached by (config hash + distro
+    # kernel version): pushes that do not touch the kernel reuse the cached
+    # package and this job finishes in well under a minute.
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    outputs:
+      kernel-version: ${{ steps.kver.outputs.kv }}
+      cache-key: ${{ steps.ckey.outputs.key }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+
+      - name: Detect current distro kernel version
+        id: kver
+        run: |
+          KV="$(docker run --rm archlinux:latest bash -c 'pacman -Sy --noconfirm >/dev/null 2>&1 || true; pacman -Si linux 2>/dev/null | sed -n "s/^Version[^:]*: //p" | head -n 1 | cut -d- -f1 | cut -d. -f1-3')"
+          echo "kv=${KV}" >> "$GITHUB_OUTPUT"
+          test -n "${KV}"
+
+
+      - name: Compute kernel cache key
+        id: ckey
+        run: |
+          KEY="key5-kernel-v1-$(cat key5linux/kernel/config.fragment key5linux/tools/build_kernel.sh | sha256sum | cut -c1-16)-${{ steps.kver.outputs.kv }}"
+          echo "key=${KEY}" >> "$GITHUB_OUTPUT"
+          echo "key: ${KEY}"
+
+      - name: Restore cached kernel package
+        id: kcache
+        uses: actions/cache@v6
+        with:
+          path: key5-kernel-pkg
+          key: ${{ steps.ckey.outputs.key }}
+
+      # ccache is restored (and SAVED - actions/cache saves in its post
+      # phase even when a later step fails or times out) independently of
+      # the build result, so an interrupted compile still warms the next one
+      - name: Restore the kernel compiler cache
+        if: steps.kcache.outputs.cache-hit != 'true'
+        uses: actions/cache@v6
+        with:
+          path: .cache/key5-ccache
+          key: key5-kernel-ccache-${{ steps.ckey.outputs.key }}
+          restore-keys: |
+            key5-kernel-ccache-
+
+      - name: Build the trimmed kernel from the upstream source
+        if: steps.kcache.outputs.cache-hit != 'true'
+        timeout-minutes: 170
+        run: |
+          mkdir -p key5-kernel-pkg .cache/key5-ccache
+          docker run --rm \
+            -v "$PWD:/workspace" \
+            -v "$PWD/key5-kernel-pkg:/out" \
+            -v "$PWD/.cache/key5-ccache:/ccache" \
+            -e CCACHE_DIR=/ccache \
+            -w /workspace \
+            archlinux:latest \
+            bash key5linux/tools/build_kernel.sh /out
+          # docker writes as root; hand ownership back for cache & artifact
+          sudo chown -R "$(id -u):$(id -g)" key5-kernel-pkg .cache/key5-ccache 2>/dev/null || true
+
+      - name: Summarize kernel package
+        run: |
+          ls -lh key5-kernel-pkg/ || true
+          test -f key5-kernel-pkg/key5.db.tar.gz
+          echo "kernel: ${{ steps.kver.outputs.kv }} (cache key ${{ steps.ckey.outputs.key }})"
+
+      - name: Upload kernel package
+        uses: actions/upload-artifact@v7
+        with:
+          name: key5-kernel-pkg
+          path: key5-kernel-pkg/
+
+  build-iso:
+    name: Bootable ISO build & QEMU boot verification
+    # Real ISO build on every push (tags & manual dispatch included);
+    # pull_request events keep the fast tests-only job.
+    if: github.event_name != 'pull_request'
+    needs: custom-kernel
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+
+      - name: Install host build & test dependencies
+        run: |
+          sudo apt-get update -o Acquire::Retries=5 -o Acquire::http::Timeout=30
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 seabios ipxe-qemu mesa-vulkan-drivers libvulkan1
+          command -v gcc >/dev/null 2>&1 || sudo apt-get install -y gcc
+          python3 -m venv .venv-ci 2>/dev/null || { sudo apt-get install -y python3-venv; python3 -m venv .venv-ci; }
+
+      - name: Build Key5GPU-64 engine & run desktop regression tests
+        run: |
+          make -C key5linux PYTHON="$PWD/.venv-ci/bin/python" gpu-lib test screenshot screenshot64
+
+      - name: Set Arch package cache key
+        id: pacman-cache-date
+        run: echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Arch Linux package downloads
+        uses: actions/cache@v6
+        with:
+          path: .cache/key5linux-pacman/pkg
+          key: key5linux-pacman-${{ runner.os }}-${{ hashFiles('key5linux/packages.x86_64', 'key5linux/packages.base.x86_64') }}-${{ steps.pacman-cache-date.outputs.week }}
+          restore-keys: |
+            key5linux-pacman-${{ runner.os }}-${{ hashFiles('key5linux/packages.x86_64', 'key5linux/packages.base.x86_64') }}-
+            key5linux-pacman-${{ runner.os }}-
+
+      - name: Download the trimmed kernel package
+        uses: actions/download-artifact@v7
+        with:
+          name: key5-kernel-pkg
+          path: key5-kernel-pkg
+
+      - name: Build Key5Linux bootable images on Arch Linux
+        run: |
+          mkdir -p .cache/key5linux-pacman/pkg
+          docker run --rm --privileged \
+            -v "$PWD:/workspace" \
+            -v "$PWD/.cache/key5linux-pacman/pkg:/var/cache/pacman/pkg" \
+            -v "$PWD/key5-kernel-pkg:/opt/key5-kernel" \
+            -e KEY5_KERNEL_REPO=/opt/key5-kernel \
+            -w /workspace \
+            archlinux:latest \
+            bash key5linux/tools/build_archiso.sh
+          # docker writes as root; hand ownership back so cache-save and the
+          # artifact upload (plain tar as the runner user) can read everything
+          sudo chown -R "$(id -u):$(id -g)" .cache/key5linux-pacman key5linux.iso build 2>/dev/null || true
+
+      - name: Verify Key5Linux boots in QEMU
+        run: |
+          bash key5linux/tools/qemu_boot_smoke.sh key5linux.iso
+
+      - name: Verify boot loader configs baked into the ISO
+        run: |
+          if ! command -v bsdtar >/dev/null 2>&1; then
+            sudo apt-get update -q
+            sudo apt-get install -y --no-install-recommends libarchive-tools
+          fi
+          SYSCFG="$(bsdtar -xOf key5linux.iso boot/syslinux/archiso_sys-linux.cfg)"
+          echo "${SYSCFG}" | grep -q 'edd=off' \
+            || { echo "::error::edd=off missing from the ISO syslinux APPEND"; exit 1; }
+          echo "${SYSCFG}" | grep -q 'noapic nolapic' \
+            || { echo "::error::safe-mode entry (noapic nolapic) missing from the ISO syslinux config"; exit 1; }
+          echo "${SYSCFG}" | grep '^APPEND' | while IFS= read -r l; do
+            echo "::warning::ISO syslinux APPEND: ${l}"
+          done
+          # Every vmlinuz-*/initramfs-* file referenced by any boot-loader
+          # entry (syslinux, grub, systemd-boot) must actually exist in the
+          # ISO - catches the "entry points at a kernel image that was never
+          # installed" class of breakage (stock linux vs linux-key5 names).
+          ISO_LIST="$(bsdtar -t -f key5linux.iso)"
+          REFS="$(for CFGISO in boot/syslinux/archiso_sys-linux.cfg boot/grub/archiso_grub.cfg boot/grub/loopback.cfg efiboot/loader/entries/archiso-x86_64.conf; do
+            bsdtar -xOf key5linux.iso "${CFGISO}" 2>/dev/null \
+              | sed -nE 's/^(LINUX|INITRD|linux|initrd) \//p' \
+              | grep -E "vmlinuz-|initramfs-" || true
+          done | sort -u)"
+          MISSING=0
+          while IFS= read -r ref; do
+            [ -n "${ref}" ] || continue
+            if ! grep -qxF "${ref}" <<<"${ISO_LIST}"; then
+              echo "::error::boot entry references a file missing from the ISO: ${ref}"
+              MISSING=1
+            fi
+          done <<<"${REFS}"
+          if [ "${MISSING}" -ne 0 ]; then
+            exit 1
+          fi
+          echo "All boot-loader kernel/initramfs references exist in the ISO"
+          # evidence: which storage drivers are actually inside the
+          # initramfs (the boot medium must be findable on AHCI, PIIX IDE,
+          # virtio and NVMe machines)
+          IFILE="$(bsdtar -t -f key5linux.iso | grep -E "arch/boot/x86_64/initramfs-" | head -n 1)"
+          if [ -n "${IFILE}" ]; then
+            IMODS="$(bsdtar -xOf key5linux.iso "${IFILE}" 2>/dev/null \
+              | { bsdtar -tf - 2>/dev/null || zstd -dc 2>/dev/null | bsdtar -tf - 2>/dev/null; } \
+              | grep -E "ata_piix|pata|ahci|sd_mod|sr_mod|cdrom|virtio_blk|virtio_scsi|nvme" \
+              | head -n 8 | tr '\n' ' ' || true)"
+            echo "::warning::INITRAMFS-MODS [${IMODS:-NONE-FOUND}]"
+          fi
+
+      - name: Legacy no-ACPI boot test (custom VM harness repro + safe-mode flags)
+        run: |
+          if ! command -v bsdtar >/dev/null 2>&1; then
+            sudo apt-get update -q
+            sudo apt-get install -y --no-install-recommends libarchive-tools
+          fi
+          # Scenario A: default boot entry on a machine whose firmware
+          # provides no ACPI tables at all - the same class as the custom
+          # harness that stalls right after the MCE line. Reproduction is
+          # informational: a failure here documents the broken-firmware
+          # behavior, it must not fail the build.
+          if QEMU_SMOKE_TIMEOUT=210 QEMU_MACHINE="pc,acpi=off" QEMU_SMP=2 \
+             QEMU_REQUIRE_BOOT_OK=1 bash key5linux/tools/qemu_boot_smoke.sh key5linux.iso \
+             > /tmp/legacyA.log 2>&1; then
+            echo "::warning::LEGACY-A PASS: default entry boots on a no-ACPI machine"
+          else
+            echo "::warning::LEGACY-A no full boot on no-ACPI machine (default entry) - serial tail:"
+            sed -n '/Serial log tail:/,/QEMU stderr tail:/p' /tmp/legacyA.log \
+              | sed -e 's/\x1b\[[0-9;]*m//g' -e 's/[[:space:]]*$//' -e '/^$/d' \
+              | cut -c1-400 | tail -n 9 | while IFS= read -r l; do
+                echo "::warning::LEGACY-A ${l}"
+              done
+          fi
+          # Scenario B: the shipped safe-mode flags must boot on the same
+          # broken-firmware machine - this is the contract for the
+          # 'Key5Linux safe mode' boot entry.
+          # initcall_debug + earlyprintk pinpoint exactly where the boot
+          # dies: every initcall is logged with timings, so the last line
+          # in the serial log is the one that never returns
+          if QEMU_SMOKE_TIMEOUT=210 QEMU_MACHINE="pc,acpi=off" QEMU_SMP=2 \
+             QEMU_REQUIRE_BOOT_OK=1 \
+             QEMU_EXTRA_APPEND="noapic nolapic ignore_loglevel initcall_debug earlyprintk=serial,ttyS0,115200 console=ttyS0,115200" \
+             bash key5linux/tools/qemu_boot_smoke.sh key5linux.iso \
+             > /tmp/legacyB.log 2>&1; then
+            echo "::warning::LEGACY-B PASS: safe-mode (noapic nolapic) boots on a no-ACPI machine"
+          else
+            echo "::error::LEGACY-B FAIL: safe-mode flags did not boot on a no-ACPI machine"
+            # device-probe lines first: they show whether the IDE/SATA/SCSI
+            # driver stack actually bound and the CD device appeared
+            DEVLINES="$(grep -aE 'ata[0-9]|sr[0-9]|sd[a-z] |scsi[0-9]|piix|ahci|ATA|IDE|cdrom|by-label|Call Trace|Kernel panic|BUG:|Oops' /tmp/legacyB.log \
+              | sed -e 's/\x1b\[[0-9;]*m//g' -e 's/[[:space:]]*$//' -e '/^$/d' | cut -c1-400 | tail -n 9 || true)"
+            if [ -n "${DEVLINES}" ]; then
+              printf '%s\n' "${DEVLINES}" | while IFS= read -r l; do
+                echo "::error::LEGACY-B ${l}"
+              done
+            else
+              sed -n '/Serial log tail:/,/QEMU stderr tail:/p' /tmp/legacyB.log \
+                | sed -e 's/\x1b\[[0-9;]*m//g' -e 's/[[:space:]]*$//' -e '/^$/d' \
+                | cut -c1-400 | tail -n 9 | while IFS= read -r l; do
+                  echo "::error::LEGACY-B ${l}"
+                done
+            fi
+            exit 1
+          fi
+
+      - name: ISO rootfs size report
+        continue-on-error: true # informational only
+        run: |
+          if ! command -v unsquashfs >/dev/null 2>&1 || ! command -v bsdtar >/dev/null 2>&1; then
+            sudo apt-get update -q
+            sudo apt-get install -y --no-install-recommends squashfs-tools libarchive-tools
+          fi
+          mkdir -p /tmp/isoextract
+          SFS_PATH="$(bsdtar -tf key5linux.iso 2>/dev/null | grep -m1 'airootfs\.sfs$' || true)"
+          if [ -n "${SFS_PATH}" ]; then
+            bsdtar -x -f key5linux.iso -C /tmp/isoextract "${SFS_PATH}" 2>/tmp/bsdtar.err \
+              || echo "::warning::bsdtar extract failed: $(head -c 180 /tmp/bsdtar.err)"
+            unsquashfs -ll "/tmp/isoextract/${SFS_PATH}" > /tmp/rootfs-listing.txt 2>/tmp/unsq.err \
+              || echo "::warning::unsquashfs failed: $(head -c 180 /tmp/unsq.err)"
+          else
+            echo "::warning::no airootfs.sfs in ISO; contents: $(bsdtar -tf key5linux.iso 2>/dev/null | head -12 | tr '\n' ' ')"
+          fi
+          sync
+          sha256sum key5linux.iso | cut -c1-24 | while read -r h; do echo "::notice::ISO sha256 (first 24): $h"; done
+          stat -c "ISO bytes: %s" key5linux.iso
+          python3 - <<'PY'
+          import os
+          import re
+          from collections import defaultdict
+
+          totals = defaultdict(int)
+          pat = re.compile(r"^\S+\s+\S+\s+(\d+)\s+\S+\s+\S+\s+(\S+)")
+          try:
+              lines = open("/tmp/rootfs-listing.txt", errors="replace").read().splitlines()
+          except OSError:
+              lines = []
+          for line in lines:
+              m = pat.match(line)
+              if not m:
+                  continue
+              size, path = int(m.group(1)), m.group(2)
+              path = path.rsplit(" -> ", 1)[0].lstrip("/").removeprefix("squashfs-root/")
+              top = "/".join(path.split("/")[:3])
+              totals[top] += size
+          rootfs_mb = sum(totals.values()) / 1024 / 1024
+          top = sorted(totals.items(), key=lambda kv: -kv[1])[:12]
+          if rootfs_mb < 1:
+              print("::warning::SIZE_REPORT_NO_MATCH, first lines: " + " | ".join(lines[:3]))
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as s:
+              s.write("\n## ISO rootfs size breakdown\n\n")
+              s.write(f"Total uncompressed rootfs: **{rootfs_mb:.0f} MB**\n\n")
+              s.write("| Directory | Size |\n|---|---|\n")
+              for path, sz in top:
+                  s.write(f"| `{path}` | {sz / 1024 / 1024:.0f} MB |\n")
+          for path, sz in top[:10]:
+              print(f"::warning::ROOTFS {path} = {sz / 1024 / 1024:.0f} MB")
+          print(f"::warning::ROOTFS total = {rootfs_mb:.0f} MB uncompressed")
+          PY
+      - name: Toolchain smoke test (chroot-compile real C in the built rootfs)
+        run: |
+          set -euo pipefail
+          if ! command -v unsquashfs >/dev/null 2>&1 || ! command -v bsdtar >/dev/null 2>&1; then
+            sudo apt-get update -q
+            sudo apt-get install -y --no-install-recommends squashfs-tools libarchive-tools
+          fi
+          SFS_PATH="$(bsdtar -tf key5linux.iso | grep -m1 'airootfs\.sfs$')"
+          test -n "${SFS_PATH}"
+          sudo rm -rf /tmp/k5-rootfs /tmp/k5-isoextract
+          mkdir -p /tmp/k5-isoextract
+          bsdtar -x -f key5linux.iso -C /tmp/k5-isoextract "${SFS_PATH}"
+          sudo unsquashfs -q -d /tmp/k5-rootfs "/tmp/k5-isoextract/${SFS_PATH}"
+
+          # diagnostics: emitted as annotations so trim results are visible
+          # even through the API without fetching full logs
+          (
+            set +e
+            sudo find /tmp/k5-rootfs/usr/lib/clang -maxdepth 3 -exec du -sm {} + \
+              | sort -rn | head -8 \
+              | while read -r sz p; do echo "::warning::SMOKE_CLANGDIR ${p#/tmp/k5-rootfs}=${sz}MB"; done
+            sudo du -sm /tmp/k5-rootfs/usr/lib/clang /tmp/k5-rootfs/usr/lib/gcc \
+              | while read -r sz p; do echo "::warning::SMOKE_SIZE ${p#/tmp/k5-rootfs}=${sz}MB"; done
+            sudo find /tmp/k5-rootfs/usr/lib/clang -type f -size +2M -exec du -m {} + \
+              | sort -rn | head -6 \
+              | while read -r sz p; do echo "::warning::SMOKE_BIGFILE ${p#/tmp/k5-rootfs}=${sz}MB"; done
+            for f in /usr/bin/clang /usr/bin/ld.lld /usr/bin/python /usr/bin/gcc \
+                     /usr/bin/c-index-test /usr/bin/llc; do
+              if sudo test -e "/tmp/k5-rootfs${f}"; then
+                echo "::warning::SMOKE_PRESENT ${f}"
+              else
+                echo "::warning::SMOKE_ABSENT ${f}"
+              fi
+            done
+          )
+          fail() { echo "::error::TOOLCHAIN SMOKE: $1"; exit 1; }
+          sudo test -x /tmp/k5-rootfs/usr/bin/clang || fail "/usr/bin/clang missing from rootfs"
+          sudo test -x /tmp/k5-rootfs/usr/bin/ld.lld || fail "/usr/bin/ld.lld missing from rootfs"
+          sudo test ! -e /tmp/k5-rootfs/usr/bin/python || fail "python survived the NoExtract trim"
+          sudo test ! -e /tmp/k5-rootfs/usr/bin/c-index-test || fail "c-index-test survived the trim"
+          sudo test ! -e /tmp/k5-rootfs/usr/bin/zsh || fail "zsh survived the trim"
+          sudo grep -q '^root:x:0:0:root:/root:/bin/bash$' /tmp/k5-rootfs/etc/passwd \
+            || fail "root login shell is not /bin/bash"
+          sudo sh -c 'test ! -e /tmp/k5-rootfs/usr/lib/modules/*/kernel/net/bluetooth' \
+            || fail "bluetooth kernel modules survived the trim"
+          sudo sh -c 'test -e /tmp/k5-rootfs/usr/lib/firmware/iwlwifi-7260-*.ucode*' \
+            || fail "modern Intel WiFi firmware (7260) was cut too aggressively"
+          BUILTINS="$(sudo find /tmp/k5-rootfs/usr/lib/clang -name 'libclang_rt.builtins*.a' -size +0 | head -n1)"
+          CRTBEGIN="$(sudo find /tmp/k5-rootfs/usr/lib/clang -name 'clang_rt.crtbegin*' -size +0 | head -n1)"
+          [ -n "${BUILTINS}" ] || fail "libclang_rt.builtins-x86_64.a missing (NoExtract re-include broken)"
+          [ -n "${CRTBEGIN}" ] || fail "clang_rt.crtbegin-x86_64.o missing (NoExtract re-include broken)"
+
+          sudo mkdir -p /tmp/k5-rootfs/proc /tmp/k5-rootfs/dev /tmp/k5-rootfs/sys /tmp/k5-rootfs/run /tmp/k5-rootfs/tmp
+          printf '#include <stdio.h>\nint main(void){printf("KEY5_TOOLCHAIN_OK\\n");return 0;}\n' \
+            | sudo tee /tmp/k5-rootfs/tmp/hello.c >/dev/null
+          sudo mount -t proc proc /tmp/k5-rootfs/proc
+          sudo mount --rbind /dev /tmp/k5-rootfs/dev
+          if ! sudo chroot /tmp/k5-rootfs /usr/bin/clang -std=c11 -O3 -flto -fuse-ld=lld \
+               --rtlib=compiler-rt --unwindlib=libgcc /tmp/hello.c -o /tmp/hello-lto 2>/tmp/cc.err; then
+            sudo head -c 1200 /tmp/cc.err | while IFS= read -r l; do echo "::warning::CC_ERR ${l}"; done
+            fail "clang -O3 -flto -fuse-ld=lld --rtlib=compiler-rt failed in the built rootfs"
+          fi
+          OUT="$(sudo chroot /tmp/k5-rootfs /tmp/hello-lto || true)"
+          [ "${OUT}" = "KEY5_TOOLCHAIN_OK" ] || fail "LTO binary output was [${OUT}]"
+          if ! sudo chroot /tmp/k5-rootfs /usr/bin/clang /tmp/hello.c -o /tmp/hello-plain 2>/tmp/cc2.err; then
+            sudo head -c 1200 /tmp/cc2.err | while IFS= read -r l; do echo "::warning::CC2_ERR ${l}"; done
+            fail "plain 'clang hello.c' (default libgcc path) failed"
+          fi
+          OUT2="$(sudo chroot /tmp/k5-rootfs /tmp/hello-plain || true)"
+          [ "${OUT2}" = "KEY5_TOOLCHAIN_OK" ] || fail "plain binary output was [${OUT2}]"
+          sudo umount -l /tmp/k5-rootfs/proc 2>/dev/null || true
+          sudo umount -l /tmp/k5-rootfs/dev 2>/dev/null || true
+          sudo rm -rf /tmp/k5-rootfs /tmp/k5-isoextract 2>/dev/null || true
+          echo "::warning::TOOLCHAIN SMOKE OK: clang+lld+compiler-rt compiles and runs inside the built rootfs"
+
+      - name: Upload ISO & 64-bit previews
+        uses: actions/upload-artifact@v7
+        with:
+          name: key5linux-boot-images
+          path: |
+            key5linux.iso
+            build/key5linux-desktop-preview.png
+            build/key5linux-desktop-64bit.png

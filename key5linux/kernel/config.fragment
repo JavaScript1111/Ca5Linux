@@ -1,0 +1,267 @@
+# Key5Linux kernel cut list - merged on top of the current Arch Linux
+# kernel configuration (scripts/kconfig/merge_config.sh + olddefconfig).
+#
+# Policy: REMOVE completely (=n) everything that has no counterpart in the
+# Key5Linux OS itself - no userspace tool, no driver for shipped firmware,
+# no subsystem the desktop touches. KEEP (verified by assertions in
+# build_kernel.sh): VT/TTY/serial console (terminal!), ext4/vfat/iso9660/
+# squashfs/overlay/loop, DRM for Intel/AMD/NVIDIA/virtio/bochs/vmwgfx,
+# cfg80211/mac80211 with iwlwifi/rtw88/rtw89/mt76/brcmfmac/rtl8xxxu, USB
+# xhci/ehci/uhci + HID, AHCI/PIIX/NVMe/virtio + e1000/e1000e/r8169/igb/igc
+# NICs, ALSA HDA/USB/SOF, device-mapper/md (cryptsetup & mdadm ARE in the
+# OS), thermal, ACPI, framebuffer console.
+#
+# Unknown symbols are silently ignored by olddefconfig, so lines for options
+# that were renamed/removed upstream are harmless.
+
+# --- Bluetooth: no BT userspace at all, firmware removed from the image
+CONFIG_BT=n
+
+# --- networking protocols with nothing in the OS using them
+CONFIG_AX25=n
+CONFIG_HAMRADIO=n
+CONFIG_CAN=n
+CONFIG_NFC=n
+CONFIG_IEEE802154=n
+CONFIG_6LOWPAN=n
+CONFIG_PHONET=n
+CONFIG_CAIF=n
+CONFIG_RDS=n
+CONFIG_TIPC=n
+CONFIG_ATM=n
+CONFIG_X25=n
+CONFIG_LLC2=n
+CONFIG_IP_DCCP=n
+CONFIG_IP_SCTP=n
+CONFIG_L2TP=n
+CONFIG_NETFILTER=n
+CONFIG_PPP=n
+CONFIG_SLIP=n
+CONFIG_BATMAN_ADV=n
+CONFIG_OPENVSWITCH=n
+
+# --- Atheros/legacy WiFi: firmware deliberately not shipped
+CONFIG_ATH5K=n
+CONFIG_ATH9K=n
+CONFIG_ATH9K_PCI=n
+CONFIG_ATH9K_AHB=n
+CONFIG_ATH10K=n
+CONFIG_ATH10K_PCI=n
+CONFIG_ATH10K_SDIO=n
+CONFIG_ATH11K=n
+CONFIG_ATH11K_PCI=n
+CONFIG_ATH11K_AHB=n
+CONFIG_ATH12K=n
+CONFIG_CARL9170=n
+CONFIG_AR5523=n
+CONFIG_WIL6210=n
+CONFIG_B43=n
+CONFIG_B43LEGACY=n
+CONFIG_BRCMSMAC=n
+CONFIG_BCMA=n
+CONFIG_SSB=n
+CONFIG_P54_COMMON=n
+CONFIG_ZD1211RW=n
+
+# --- RDMA / server fabric
+CONFIG_INFINIBAND=n
+
+# --- dead buses / char device subsystems
+CONFIG_PCMCIA=n
+CONFIG_PARPORT=n
+CONFIG_FIREWIRE=n
+CONFIG_STAGING=n
+CONFIG_ACCESSIBILITY=n
+CONFIG_SPEAKUP=n
+
+# --- media stack: no camera/DVB/TV app exists in Key5Linux
+CONFIG_MEDIA_SUPPORT=n
+
+# --- hardware monitoring: no lm_sensors/hwmon readers in the OS
+CONFIG_HWMON=n
+
+# --- server / datacenter bits
+CONFIG_IPMI_HANDLER=n
+CONFIG_W1=n
+CONFIG_PPS=n
+CONFIG_PTP_1588_CLOCK=n
+CONFIG_TSN=n
+CONFIG_MCTP=n
+CONFIG_UIO=n
+CONFIG_VFIO=n
+CONFIG_VHOST_NET=n
+CONFIG_KVM=n
+CONFIG_KVM_INTEL=n
+CONFIG_KVM_AMD=n
+CONFIG_XEN=n
+CONFIG_HYPERV=n
+
+# --- net filesystems: no client tools in the OS (9P stays: QEMU virtfs)
+CONFIG_NFS_FS=n
+CONFIG_CIFS=n
+CONFIG_AFS_FS=n
+CONFIG_CEPH_FS=n
+
+# --- filesystems with no formatting/mount tooling in Key5Linux
+CONFIG_BTRFS_FS=n
+CONFIG_XFS_FS=n
+CONFIG_JFS_FS=n
+CONFIG_F2FS_FS=n
+CONFIG_NILFS2_FS=n
+CONFIG_UDF_FS=n
+CONFIG_UFS_FS=n
+CONFIG_HFS_FS=n
+CONFIG_HFSPLUS_FS=n
+CONFIG_AFFS_FS=n
+CONFIG_BFS_FS=n
+CONFIG_CRAMFS=n
+CONFIG_FREEVXFS_FS=n
+CONFIG_MINIX_FS=n
+CONFIG_OMFS_FS=n
+CONFIG_QNX4FS_FS=n
+CONFIG_QNX6FS_FS=n
+CONFIG_SYSV_FS=n
+CONFIG_UBIFS_FS=n
+CONFIG_NTFS3_FS=n
+CONFIG_EROFS_FS=n
+CONFIG_FUSE_FS=n
+
+# --- audio: keep ALSA/HDA/USB/SOF; drop pre-SOF Intel DSP drivers whose
+# firmware was already cut from linux-firmware-intel
+CONFIG_SND_SOC_INTEL_AVS=n
+CONFIG_SND_SOC_INTEL_CATPT=n
+
+# --- GPU: pre-GCN radeon firmware is not shipped (Vulkan-only OS)
+CONFIG_DRM_RADEON=n
+CONFIG_DRM_VKMS=n
+CONFIG_DRM_VBOXVIDEO=n
+CONFIG_DRM_HYPERV=n
+
+# --- ARM-only DRM drivers (auto-off on x86, listed for determinism)
+CONFIG_DRM_ETNAVIV=n
+CONFIG_DRM_LIMA=n
+CONFIG_DRM_PANFROST=n
+CONFIG_DRM_MSM=n
+
+# --- legacy SCSI HBAs / RAID controllers (servers, not desktops)
+CONFIG_SCSI_AACRAID=n
+CONFIG_SCSI_AIC7XXX=n
+CONFIG_SCSI_AIC79XX=n
+CONFIG_SCSI_AIC94XX=n
+CONFIG_SCSI_MVSAS=n
+CONFIG_SCSI_MVUMI=n
+CONFIG_SCSI_ARCMSR=n
+CONFIG_SCSI_HPSA=n
+CONFIG_MEGARAID_NEWGEN=n
+CONFIG_MEGARAID_LEGACY=n
+CONFIG_MEGARAID_SAS=n
+CONFIG_MEGARAID_MAILBOX=n
+CONFIG_SCSI_IPR=n
+CONFIG_SCSI_GDTH=n
+CONFIG_SCSI_INITIO=n
+CONFIG_SCSI_INIA100=n
+CONFIG_SCSI_STEX=n
+CONFIG_SCSI_SYM53C8XX_2=n
+CONFIG_SCSI_DC395x=n
+CONFIG_SCSI_AM53C974=n
+CONFIG_SCSI_MPT3SAS=n
+CONFIG_SCSI_PM8001=n
+CONFIG_FUSION_SPI=n
+CONFIG_FUSION_SAS=n
+CONFIG_FUSION_CTL=n
+CONFIG_FUSION_LOGGING=n
+
+# --- input legacy (no gameport hardware; keyboards/mice/touch stay)
+CONFIG_GAMEPORT=n
+
+# --- watchdogs (nowatchdog on the cmdline anyway; remove the code)
+CONFIG_WATCHDOG=n
+
+# --- unused power/debug features
+CONFIG_KEXEC=n
+CONFIG_KEXEC_FILE=n
+CONFIG_CRASH_DUMP=n
+CONFIG_HIBERNATION=n
+CONFIG_KGDB=n
+CONFIG_KUNIT=n
+CONFIG_TCG_TPM=n
+CONFIG_INTEL_IOMMU=n
+
+# --- USB device (gadget) mode - the OS is never a USB device
+CONFIG_USB_GADGET=n
+CONFIG_USB_USBNET=n
+
+# --- deterministic module directory name: /usr/lib/modules/<upstream>-key5
+CONFIG_LOCALVERSION="-key5"
+CONFIG_LOCALVERSION_AUTO=n
+
+# --- audio: keep classic HDA + USB audio (covers the VM harness, USB
+# headsets and most real hardware); the SOF/SOC DSP stack (~300 modules,
+# needed only by some 2020+ Intel laptops) is cut for build time & size
+CONFIG_SND_SOC=n
+
+# --- server/datacenter Ethernet (10G/25G NICs); desktop/laptop NICs
+# (e1000/e1000e/igb/igc/r8169/virtio) stay
+CONFIG_NET_VENDOR_ADAPTEC=n
+CONFIG_NET_VENDOR_AGERE=n
+CONFIG_NET_VENDOR_ALTEON=n
+CONFIG_NET_VENDOR_AMAZON=n
+CONFIG_NET_VENDOR_AQUANTIA=n
+CONFIG_NET_VENDOR_BROADCOM=n
+CONFIG_NET_VENDOR_BROCADE=n
+CONFIG_NET_VENDOR_CAVIUM=n
+CONFIG_NET_VENDOR_CHELSIO=n
+CONFIG_NET_VENDOR_CISCO=n
+CONFIG_NET_VENDOR_CORTINA=n
+CONFIG_NET_VENDOR_EMULEX=n
+CONFIG_NET_VENDOR_FUNGIBLE=n
+CONFIG_NET_VENDOR_GOOGLE=n
+CONFIG_NET_VENDOR_HISILICON=n
+CONFIG_NET_VENDOR_HUAWEI=n
+CONFIG_NET_VENDOR_MARVELL=n
+CONFIG_NET_VENDOR_MELLANOX=n
+CONFIG_NET_VENDOR_MICREL=n
+CONFIG_NET_VENDOR_MICROCHIP=n
+CONFIG_NET_VENDOR_MICROSEMI=n
+CONFIG_NET_VENDOR_MYRI=n
+CONFIG_NET_VENDOR_NETRONOME=n
+CONFIG_NET_VENDOR_NVIDIA=n
+CONFIG_NET_VENDOR_OKI=n
+CONFIG_NET_VENDOR_PACKET_ENGINES=n
+CONFIG_NET_VENDOR_QLOGIC=n
+CONFIG_NET_VENDOR_SILAN=n
+CONFIG_NET_VENDOR_SIS=n
+CONFIG_NET_VENDOR_SOLARFLARE=n
+CONFIG_NET_VENDOR_STMICRO=n
+CONFIG_NET_VENDOR_SUN=n
+CONFIG_NET_VENDOR_TEHUTI=n
+CONFIG_NET_VENDOR_TI=n
+CONFIG_NET_VENDOR_TOSHIBA=n
+CONFIG_NET_VENDOR_VIA=n
+CONFIG_NET_VENDOR_WANGXUN=n
+CONFIG_NET_VENDOR_XILINX=n
+CONFIG_IXGBE=n
+CONFIG_I40E=n
+CONFIG_ICE=n
+CONFIG_IXGB=n
+CONFIG_SFC=n
+CONFIG_NFP=n
+CONFIG_MLX5_CORE=n
+CONFIG_BNXT=n
+CONFIG_TIGON3=n
+CONFIG_SKY2=n
+CONFIG_VMXNET3=n
+CONFIG_BE2NET=n
+
+# --- USB peripherals without software in the OS (no cups, no scanner
+# apps, no modems): printers, image devices, serial modems
+CONFIG_USB_PRINTER=n
+CONFIG_USB_SERIAL=n
+CONFIG_USB_WDM=n
+
+# --- build speed & size: no debug info, no module signing, zstd modules
+CONFIG_DEBUG_INFO_NONE=y
+CONFIG_DEBUG_INFO_BTF=n
+CONFIG_MODULE_SIG=n
+CONFIG_MODULE_COMPRESS_ZSTD=y
+CONFIG_KERNEL_ZSTD=y

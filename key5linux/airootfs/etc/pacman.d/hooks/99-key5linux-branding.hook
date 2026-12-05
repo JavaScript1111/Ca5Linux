@@ -1,0 +1,11 @@
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Package
+Target = filesystem
+Target = lsb-release
+
+[Action]
+Description = Applying Key5Linux release branding...
+When = PostTransaction
+Exec = /usr/lib/key5linux/apply-branding.sh

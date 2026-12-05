@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if grep -qE '(^| )key5\.nogui=1( |$)' /proc/cmdline 2>/dev/null; then
+    echo "[Key5Linux] key5.nogui=1 set on kernel command line; staying in TTY."
+    exit 0
+fi
+
+# Ensure NetworkManager is running if installed
+if command -v systemctl >/dev/null 2>&1; then
+    systemctl start NetworkManager.service 2>/dev/null || true
+fi
+
+if [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; then
+    exec /usr/bin/key5linux-desktop "$@"
+fi
+
+if command -v startx >/dev/null 2>&1; then
+    if startx /root/.xinitrc -- -nocursor vt1; then
+        exit 0
+    fi
+fi
+
+# Direct KMS/DRM or framebuffer fallback on Arch Linux without Xorg
+export SDL_VIDEODRIVER="${SDL_VIDEODRIVER:-kmsdrm}"
+exec /usr/bin/key5linux-desktop "$@"
