@@ -362,8 +362,12 @@ jobs:
           # Scenario B: the shipped safe-mode flags must boot on the same
           # broken-firmware machine - this is the contract for the
           # 'Key5Linux safe mode' boot entry.
+          # initcall_debug + earlyprintk pinpoint exactly where the boot
+          # dies: every initcall is logged with timings, so the last line
+          # in the serial log is the one that never returns
           if QEMU_SMOKE_TIMEOUT=210 QEMU_MACHINE="pc,acpi=off" QEMU_SMP=2 \
-             QEMU_REQUIRE_BOOT_OK=1 QEMU_EXTRA_APPEND="noapic nolapic" \
+             QEMU_REQUIRE_BOOT_OK=1 \
+             QEMU_EXTRA_APPEND="noapic nolapic ignore_loglevel initcall_debug earlyprintk=serial,ttyS0,115200 console=ttyS0,115200" \
              bash key5linux/tools/qemu_boot_smoke.sh key5linux.iso \
              > /tmp/legacyB.log 2>&1; then
             echo "::warning::LEGACY-B PASS: safe-mode (noapic nolapic) boots on a no-ACPI machine"
