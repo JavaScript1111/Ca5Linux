@@ -192,23 +192,47 @@ if sys_cfg.is_file():
     initrd_line = next((l.strip() for l in lines if l.strip().startswith("INITRD ")), None)
     append_line = next((l.strip() for l in lines if l.strip().startswith("APPEND ")), None)
     if linux_line and initrd_line and append_line and not any("archsafe" in l for l in lines):
+        # Entry 1: legacy PIC + uniprocessor + verbose kernel log
         safe_entry = [
             "",
             "LABEL archsafe",
             "TEXT HELP",
             "Safe mode for legacy VMs and firmware without ACPI tables:",
-            "legacy PIC interrupts, uniprocessor boot. Use this entry if the",
-            "default one stalls during early boot (e.g. right after the MCE line).",
+            "legacy PIC interrupts, uniprocessor boot, verbose kernel log.",
+            "Use this entry if the default one stalls during early boot",
+            "(e.g. right after the MCE line).",
             "ENDTEXT",
             "MENU LABEL Key5Linux safe mode (legacy VM / no ACPI)",
             linux_line,
             initrd_line,
-            append_line + " noapic nolapic",
+            append_line + " noapic nolapic ignore_loglevel",
+            "",
+        ]
+        # Entry 2: additionally drops the serial console entirely - for
+        # harnesses whose UART emulation wedges mid-boot (kernel output
+        # silently stops and the boot appears hung). Success is then
+        # visible on screen, not on COM1. The %KERNEL_PARAMS% placeholder
+        # (empty on x86_64) is replaced by a literal console=tty0: the
+        # branding step only appends serial consoles to lines with no
+        # console= token, so this entry stays serial-free.
+        append_no_serial = append_line.replace("%KERNEL_PARAMS%", "console=tty0")
+        safe_entry += [
+            "LABEL archsafelow",
+            "TEXT HELP",
+            "Like safe mode, but without the serial console: for VMs whose",
+            "COM1 emulation stops working mid-boot (kernel log goes silent",
+            "while the system may actually continue). Boot progress shows on",
+            "the screen instead of the serial line.",
+            "ENDTEXT",
+            "MENU LABEL Key5Linux safe mode (no serial console)",
+            linux_line,
+            initrd_line,
+            append_no_serial + " noapic nolapic ignore_loglevel",
             "",
         ]
         lines.extend(safe_entry)
         sys_cfg.write_text("\n".join(lines) + "\n", encoding="utf-8")
-        patched.append("syslinux/archiso_sys-linux.cfg (safe-mode entry)")
+        patched.append("syslinux/archiso_sys-linux.cfg (safe-mode entries)")
 print("kernel cmdline tuned in: " + ", ".join(patched))
 PYTUNE
 
@@ -361,12 +385,17 @@ for folder in ("efiboot", "grub", "syslinux"):
                 lines.append(ln)
             else:
                 updated = ln.replace("Arch Linux", "Key5Linux")
-                if ("archisobasedir=" in updated) and ("console=ttyS0" not in updated):
+                # append the serial console only to lines with no console=
+                # token at all: archsafelow carries a literal console=tty0
+                # and must stay serial-free (harnesses with a wedging COM1)
+                if ("archisobasedir=" in updated) and ("console=" not in updated):
                     updated = updated.rstrip("\r\n") + " console=ttyS0,115200 console=tty0\n"
                 lines.append(updated)
         txt = "".join(lines)
         txt = re.sub(r'^timeout\s+\d+', 'timeout 3', txt, flags=re.M)
-        txt = re.sub(r'^TIMEOUT\s+\d+', 'TIMEOUT 30', txt, flags=re.M)
+        # 10 s BIOS boot menu so the safe-mode entries are selectable even
+        # on slow legacy VM harnesses (any key stops the countdown)
+        txt = re.sub(r'^TIMEOUT\s+\d+', 'TIMEOUT 100', txt, flags=re.M)
         txt = re.sub(r'^set timeout=\d+', 'set timeout=3', txt, flags=re.M)
         if txt != orig:
             cfg.write_text(txt, encoding="utf-8")

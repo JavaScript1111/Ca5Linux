@@ -315,9 +315,15 @@ class Key5LinuxDesktopTests(unittest.TestCase):
         # boot speed: the EDD BIOS probe stalls early boot for tens of
         # seconds on large ISOs / firmware without ACPI tables
         self.assertIn("edd=off nowatchdog", build_script)
-        # safe-mode boot entry for legacy VMs / firmware without ACPI
+        # safe-mode boot entries for legacy VMs / firmware without ACPI:
+        # one with the serial console (COM1 diagnostics), one without it
+        # (harnesses whose UART wedges mid-boot), plus a 10 s menu timeout
+        # so the entries are actually selectable
         self.assertIn("LABEL archsafe", build_script)
+        self.assertIn("LABEL archsafelow", build_script)
         self.assertIn("noapic nolapic", build_script)
+        self.assertIn('replace("%KERNEL_PARAMS%", "console=tty0")', build_script)
+        self.assertIn("TIMEOUT 100", build_script)
         smoke_script = (REPO_ROOT / "key5linux" / "tools" / "qemu_boot_smoke.sh").read_text(encoding="utf-8")
         self.assertIn("QEMU_MACHINE", smoke_script)
         self.assertIn("QEMU_EXTRA_APPEND", smoke_script)
