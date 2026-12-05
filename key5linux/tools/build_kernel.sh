@@ -37,9 +37,12 @@ if [ -d /usr/lib/ccache/bin ]; then
 fi
 
 # ------------------------------------------------------- distro version ----
-KV="$(pacman -Si linux | awk '/^Version/{print $3; exit}' | cut -d- -f1)"
-[ -n "${KV}" ] || die "could not determine the distro kernel version"
-mark "base distro kernel version: ${KV}"
+# Distro versions look like "7.3.6.arch1-2" (upstream.archN-pkgrel);
+# kernel.org tarballs are named after the upstream part only.
+PKGVER="$(pacman -Si linux | awk '/^Version/{print $3; exit}')"
+[ -n "${PKGVER}" ] || die "could not determine the distro kernel version"
+KV="$(printf '%s' "${PKGVER}" | cut -d- -f1 | sed 's/\.arch[0-9]*$//')"
+mark "base distro kernel: ${PKGVER} -> upstream ${KV}"
 
 # idempotency: a matching package from a previous run ends the job early
 if compgen -G "${OUT_DIR}/linux-key5-${KV}-*.pkg.tar.zst" >/dev/null \
@@ -51,10 +54,20 @@ fi
 # ----------------------------------------------------------- sources -------
 WORK="$(mktemp -d /tmp/key5-kernel.XXXXXX)"
 cd "${WORK}"
-mark "downloading linux-${KV} tarball from kernel.org"
-curl -fL --retry 3 -o linux.tar.xz \
-    "https://cdn.kernel.org/pub/linux/kernel/v${KV%%.*}.x/linux-${KV}.tar.xz" \
-    || die "kernel.org download failed for linux-${KV}"
+mark "downloading the linux-${KV} tarball from kernel.org"
+if ! curl -fL --retry 3 -o linux.tar.xz \
+        "https://cdn.kernel.org/pub/linux/kernel/v${KV%%.*}.x/linux-${KV}.tar.xz"; then
+    # fall back to the raw pre-suffix version (e.g. 7.3.6.arch1 -> 7.3.6)
+    KV_FALLBACK="$(printf '%s' "${PKGVER}" | cut -d- -f1)"
+    if [ "${KV_FALLBACK}" != "${KV}" ] \
+       && curl -fL --retry 3 -o linux.tar.xz \
+            "https://cdn.kernel.org/pub/linux/kernel/v${KV_FALLBACK%%.*}.x/linux-${KV_FALLBACK}.tar.xz"; then
+        KV="${KV_FALLBACK}"
+        mark "using upstream version ${KV} instead"
+    else
+        die "kernel.org download failed for linux-${KV}"
+    fi
+fi
 mark "downloading the Arch Linux kernel configuration"
 curl -fL --retry 3 -o arch-config \
     "https://gitlab.archlinux.org/archlinux/packaging/packages/linux/-/raw/master/config" \
