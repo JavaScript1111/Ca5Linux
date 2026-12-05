@@ -69,11 +69,19 @@ if ! curl -fL --retry 3 -o linux.tar.xz \
     fi
 fi
 mark "downloading the Arch Linux kernel configuration"
-curl -fL --retry 3 -o arch-config \
-    "https://gitlab.archlinux.org/archlinux/packaging/packages/linux/-/raw/master/config" \
- || curl -fL --retry 3 -o arch-config \
-    "https://gitlab.archlinux.org/archlinux/packaging/packages/linux/-/raw/main/config" \
-    || die "could not fetch the Arch kernel config"
+# The packaging repo keeps the x86_64 config as config.x86_64; the tag equals
+# the distro package version (e.g. 7.3.6.arch1-2), so try the exact tag first
+# and fall back to the tip of the default branch.
+for CFG_URL in \
+    "https://gitlab.archlinux.org/archlinux/packaging/packages/linux/-/raw/${PKGVER}/config.x86_64" \
+    "https://gitlab.archlinux.org/archlinux/packaging/packages/linux/-/raw/main/config.x86_64" \
+    "https://gitlab.archlinux.org/archlinux/packaging/packages/linux/-/raw/master/config.x86_64"; do
+    if curl -fL --retry 3 -o arch-config "${CFG_URL}"; then
+        mark "config source: ${CFG_URL}"
+        break
+    fi
+done
+[ -s arch-config ] || die "could not fetch the Arch kernel config"
 tar -xJf linux.tar.xz
 cd "linux-${KV}"
 
