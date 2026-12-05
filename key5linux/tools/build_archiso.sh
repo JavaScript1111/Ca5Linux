@@ -25,7 +25,6 @@ OUT_DIR="/tmp/key5-archiso-out"
 rm -rf "${PROFILE_DIR}" "${WORK_DIR}" "${OUT_DIR}"
 mkdir -p "${OUT_DIR}"
 
-echo "::warning::BUILD_STAGE 2/7 start"
 echo "[2/7] Cloning upstream Arch Linux releng profile..."
 cp -a /usr/share/archiso/configs/releng "${PROFILE_DIR}"
 
@@ -117,16 +116,14 @@ if repo_dir and os.path.isfile(os.path.join(repo_dir, "key5.db.tar.gz")):
 path.write_text(text, encoding="utf-8")
 PYINS
 
-# Surface the effective NoExtract line in the CI annotations: it is the
-# single knob that keeps the toolchain lean and it is worth eyeballing.
+# The effective NoExtract line stays in pacman.conf (that is the trim
+# knob); its annotation copy is dropped to keep GitHub's warning quota
+# of 10 annotations per step available for the build stage markers.
 NE_LINE="$(grep -m1 '^NoExtract' "${PROFILE_DIR}/pacman.conf" || true)"
 if [ -n "${NE_LINE}" ]; then
-    echo "NoExtract trim (${#NE_LINE} chars): ${NE_LINE}"
-    echo "::warning::PACMAN NoExtract (first 500): $(printf '%s' "${NE_LINE}" | cut -c1-500)"
-    echo "::warning::PACMAN NoExtract (last 500): $(printf '%s' "${NE_LINE}" | rev | cut -c1-500 | rev)"
+    echo "NoExtract trim (${#NE_LINE} chars) applied"
 fi
 
-echo "::warning::BUILD_STAGE 3/7 start"
 echo "[3/7] Applying Key5Linux identity while preserving Linux & Arch Linux copyrights..."
 python3 - "${PROFILE_DIR}/profiledef.sh" <<'PY'
 import pathlib, re, sys
@@ -512,12 +509,29 @@ MK_RC="${PIPESTATUS[0]}"
 set -e
 echo "::warning::BUILD_STAGE 6/7 mkarchiso returned rc=${MK_RC}"
 if [ "${MK_RC}" -ne 0 ]; then
-    # GitHub drops ::warning:: annotations past a quota of 10 per step -
-    # that quota already ate the later stage markers, so surface the tail
-    # of mkarchiso's output as ::error:: annotations (separate quota)
-    tail -n 16 /tmp/mkarchiso.log \
+    # GitHub drops ::warning:: and ::error:: annotations past 10 per type
+    # per step - emit only the highest-value lines: the post-mortem
+    # airootfs state, the kernel boot-image log written by
+    # customize_airootfs.sh, and the mkarchiso error tail.
+    ROOTFS="${WORK_DIR}/x86_64/airootfs"
+    {
+        echo "modules: $(ls "${ROOTFS}/usr/lib/modules" 2>&1 | tr '\n' ' ')"
+        echo "moduledir: $(ls "${ROOTFS}"/usr/lib/modules/*-key5 2>&1 | head -n 8 | tr '\n' ' ')"
+        echo "boot: $(ls "${ROOTFS}/boot" 2>&1 | tr '\n' ' ')"
+        echo "hooks: $(ls "${ROOTFS}/usr/share/libalpm/hooks" 2>&1 | grep -i mkinitcpio | tr '\n' ' ')"
+        echo "pkgs: $(ls "${ROOTFS}/var/lib/pacman/local" 2>&1 | grep -i "key5\|mkinitcpio" | tr '\n' ' ')"
+    } | while IFS= read -r l; do
+        echo "::error::ROOTFS ${l}"
+    done
+    tail -n 5 "${ROOTFS}/root/key5-kernel-boot.log" 2>/dev/null \
+        | sed -e 's/\x1b\[[0-9;]*m//g' -e 's/[[:space:]]*$//' -e '/^$/d' -e 's/^/BOOTLOG /' \
+        | cut -c1-400 | tail -n 3 \
+        | while IFS= read -r l; do
+            echo "::error::${l}"
+        done
+    tail -n 6 /tmp/mkarchiso.log \
         | sed -e 's/\x1b\[[0-9;]*m//g' -e 's/[[:space:]]*$//' \
-        | grep -v '^$' | cut -c1-400 | tail -n 10 \
+        | grep -v '^$' | cut -c1-400 | tail -n 2 \
         | while IFS= read -r l; do
             echo "::error::MKARCHISO-TAIL ${l}"
         done

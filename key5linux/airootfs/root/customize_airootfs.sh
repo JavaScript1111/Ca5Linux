@@ -17,10 +17,18 @@ mark "start (lean-OS trim entering chroot)"
 # --- Key5 trimmed kernel: guarantee the /boot images exist. The mkinitcpio
 # pacman hook normally copies vmlinuz into /boot and builds the initramfs
 # while pacstrap installs the linux-key5 package, but Path triggers are
-# unreliable with the hand-rolled package tarball - do it explicitly.
-# This must run BEFORE the module trim below so nothing it embeds is
-# half-trimmed, and it must leave a bootable /boot or mkarchiso fails on
-# its initramfs glob with no images at all.
+# unreliable with hand-rolled package tarballs - do it explicitly.
+# Everything this block observes and does is recorded in
+# /root/key5-kernel-boot.log, which the ISO build surfaces as error
+# annotations if mkarchiso later fails. Runs BEFORE the module trim.
+KEY5_BOOTLOG="/root/key5-kernel-boot.log"
+{
+    echo "modules-dirs: $(ls /usr/lib/modules 2>&1 | tr '\n' ' ')"
+    echo "module-dir: $(ls /usr/lib/modules/*-key5 2>&1 | head -n 10 | tr '\n' ' ')"
+    echo "boot-before: $(ls /boot 2>&1 | tr '\n' ' ')"
+    echo "mkinitcpio: $(command -v mkinitcpio 2>&1)"
+    echo "preset: $(ls /etc/mkinitcpio.d 2>&1 | tr '\n' ' ')"
+} > "${KEY5_BOOTLOG}" 2>&1
 KEY5_BOOT_FAILED=0
 for kdir in /usr/lib/modules/*-key5; do
     [ -d "${kdir}" ] || continue
@@ -33,15 +41,21 @@ if [ ! -f /boot/initramfs-linux-key5.img ]; then
     if command -v mkinitcpio >/dev/null 2>&1 \
         && [ -f /etc/mkinitcpio.d/linux-key5.preset ] \
         && [ -f /boot/vmlinuz-linux-key5 ]; then
-        mkinitcpio -p linux-key5 || KEY5_BOOT_FAILED=1
+        mkinitcpio -p linux-key5 >> "${KEY5_BOOTLOG}" 2>&1 \
+            || KEY5_BOOT_FAILED=1
     else
         KEY5_BOOT_FAILED=1
+        echo "mkinitcpio-fallback: prerequisites missing" >> "${KEY5_BOOTLOG}"
     fi
 fi
+{
+    echo "boot-after: $(ls /boot 2>&1 | tr '\n' ' ')"
+    echo "failed: ${KEY5_BOOT_FAILED}"
+} >> "${KEY5_BOOTLOG}" 2>&1
 if [ "${KEY5_BOOT_FAILED}" -ne 0 ]; then
     echo "[key5linux] warn: could not ensure /boot images for linux-key5" >&2
 fi
-mark "kernel boot images ensured (vmlinuz + initramfs)"
+mark "kernel boot images ensured (log: /root/key5-kernel-boot.log)"
 
 # --- Bluetooth: removed entirely (firmware + kernel stack).
 # Realtek BT cannot be separated from their WiFi firmware files - kept.
@@ -49,7 +63,7 @@ rm -f /usr/lib/firmware/intel/ibt-*
 rm -f /usr/lib/firmware/brcm/BCM*
 rm -f /usr/lib/firmware/mediatek/BT_RAM_CODE_* /usr/lib/firmware/mediatek/mt7925/BT_RAM_CODE_*
 rm -rf /usr/lib/modules/*/kernel/net/bluetooth /usr/lib/modules/*/kernel/drivers/bluetooth
-mark "bluetooth removed"
+true  # bluetooth removed
 
 # --- dead kernel subsystems for a 2020s desktop ---
 rm -rf /usr/lib/modules/*/kernel/drivers/infiniband \
@@ -64,7 +78,7 @@ rm -rf /usr/lib/modules/*/kernel/sound/isa \
        /usr/lib/modules/*/kernel/net/hamradio \
        /usr/lib/modules/*/kernel/net/can \
        /usr/lib/modules/*/kernel/net/nfc
-mark "dead kernel subsystems removed"
+true  # dead kernel subsystems removed
 
 # --- server / legacy firmware the desktop never touches ---
 rm -rf /usr/lib/firmware/qat_* /usr/lib/firmware/hfi1_* \
@@ -72,7 +86,7 @@ rm -rf /usr/lib/firmware/qat_* /usr/lib/firmware/hfi1_* \
        /usr/lib/firmware/bnx2 /usr/lib/firmware/bnx2x \
        /usr/lib/firmware/intel/qat /usr/lib/firmware/intel/catpt
 rm -f /usr/lib/firmware/intel/dsp_fw_* /usr/lib/firmware/intel/fw_sst_*
-mark "server/legacy firmware removed"
+true  # server/legacy firmware removed
 
 # --- pre-2013 Intel WiFi firmware (Centrino era);
 # 3160/7260/7265/8265 and every ax/be (WiFi 6/6E/7) family stay ---
@@ -84,7 +98,7 @@ rm -f /usr/lib/firmware/iwlwifi-{100,1000,105,135,2000,2030,3945,4965,5000,5150,
 rm -rf /usr/lib/firmware/mediatek/mt7915* /usr/lib/firmware/mediatek/mt7916* \
        /usr/lib/firmware/mediatek/mt798* /usr/lib/firmware/mediatek/mt7996* \
        /usr/lib/firmware/mediatek/mt81* /usr/lib/firmware/mediatek/sof*
-mark "old wifi + mediatek router blobs removed"
+true  # old wifi + mediatek blobs removed
 
 # --- C11/x86_64-only toolchain: gcc C++ headers, gdb's libcc1, and
 # clang's cross-architecture builtin headers (arm/riscv/s390/ppc/
@@ -92,7 +106,7 @@ mark "old wifi + mediatek router blobs removed"
 rm -rf /usr/include/c++
 rm -f /usr/lib/gcc/*/libcc1*
 rm -f /usr/lib/clang/*/include/{arm_*,arm64_*,riscv_*,s390*,ppc_*,hexagon*,larch*,lsx*,lasx*,velintr*,vecintr*,altivec*,hvx_*,msa.h,htmintr*,htmxlintr*,nvptx*,amdgpu*,amdhsa*,wasm_simd*,opencl-c*,hlsl*,cuda_wrappers*,ppc_wrappers*,zos_wrappers*,openmp_wrappers*,llvm_libc_wrappers*,llvm_offload_wrappers*,__clang_cuda_*,__clang_gpu_*,__clang_hip_*,__clang_spirv_*}
-mark "toolchain trimmed to C11/x86_64"
+true  # toolchain trimmed
 
 # --- regenerate module metadata for the trimmed tree so modules.dep
 # does not reference removed .ko files ---

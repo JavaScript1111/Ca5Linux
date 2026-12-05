@@ -155,9 +155,20 @@ license = GPL-2.0-only WITH Linux-syscall-note
 provides = linux
 PKGINFO_EOF
 
+# Build the package tarball the way makepkg does: entries WITHOUT a
+# leading "./" (pacman's Path triggers - e.g. the mkinitcpio install
+# hook watching usr/lib/modules/*/vmlinuz - match clean paths only) and
+# with a .MTREE metadata record like every official Arch package.
+( cd "${PKG}" && bsdtar -cf .MTREE --format=mtree \
+      --options='!all,use-set,type,uid,gid,mode,time,size,mtime,md5,sha256,link' \
+      .PKGINFO etc usr ) || rm -f "${PKG}/.MTREE"
+PKG_CONTENTS=(.PKGINFO etc usr)
+if [ -f "${PKG}/.MTREE" ]; then
+    PKG_CONTENTS=(.PKGINFO .MTREE etc usr)
+fi
 PKGFILE="${OUT_DIR}/linux-key5-${KV}-1-x86_64.pkg.tar.zst"
-( cd "${PKG}" && tar --zstd -cf "${PKGFILE}" .PKGINFO ./etc ./usr )
-mark "package built: $(basename "${PKGFILE}") ($(du -h "${PKGFILE}" | cut -f1))"
+( cd "${PKG}" && tar --zstd -cf "${PKGFILE}" "${PKG_CONTENTS[@]}" )
+mark "package built: $(basename "${PKGFILE}") ($(du -h "${PKGFILE}" | cut -f1)) mtree=$([ -f "${PKG}/.MTREE" ] && echo yes || echo no)"
 
 ( cd "${OUT_DIR}" && repo-add key5.db.tar.gz "$(basename "${PKGFILE}")" >/dev/null )
 mark "repo database: ${OUT_DIR}/key5.db.tar.gz"
