@@ -14,6 +14,35 @@ set -u
 mark() { echo "::warning::CUSTOMIZE ${1}"; }
 mark "start (lean-OS trim entering chroot)"
 
+# --- Key5 trimmed kernel: guarantee the /boot images exist. The mkinitcpio
+# pacman hook normally copies vmlinuz into /boot and builds the initramfs
+# while pacstrap installs the linux-key5 package, but Path triggers are
+# unreliable with the hand-rolled package tarball - do it explicitly.
+# This must run BEFORE the module trim below so nothing it embeds is
+# half-trimmed, and it must leave a bootable /boot or mkarchiso fails on
+# its initramfs glob with no images at all.
+KEY5_BOOT_FAILED=0
+for kdir in /usr/lib/modules/*-key5; do
+    [ -d "${kdir}" ] || continue
+    if [ ! -f /boot/vmlinuz-linux-key5 ] && [ -f "${kdir}/vmlinuz" ]; then
+        install -Dm644 "${kdir}/vmlinuz" /boot/vmlinuz-linux-key5 \
+            || KEY5_BOOT_FAILED=1
+    fi
+done
+if [ ! -f /boot/initramfs-linux-key5.img ]; then
+    if command -v mkinitcpio >/dev/null 2>&1 \
+        && [ -f /etc/mkinitcpio.d/linux-key5.preset ] \
+        && [ -f /boot/vmlinuz-linux-key5 ]; then
+        mkinitcpio -p linux-key5 || KEY5_BOOT_FAILED=1
+    else
+        KEY5_BOOT_FAILED=1
+    fi
+fi
+if [ "${KEY5_BOOT_FAILED}" -ne 0 ]; then
+    echo "[key5linux] warn: could not ensure /boot images for linux-key5" >&2
+fi
+mark "kernel boot images ensured (vmlinuz + initramfs)"
+
 # --- Bluetooth: removed entirely (firmware + kernel stack).
 # Realtek BT cannot be separated from their WiFi firmware files - kept.
 rm -f /usr/lib/firmware/intel/ibt-*
