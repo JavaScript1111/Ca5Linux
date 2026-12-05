@@ -268,12 +268,16 @@ fi
 
 # surface the kernel package layout as an annotation (module dir name,
 # /boot image names) - it is what the boot-loader entries must match
+# NOTE: every command substitution below ends in "|| true" - under
+# set -euo pipefail a failed pipeline inside an assignment (e.g. grep
+# finding nothing) would otherwise kill the whole build silently.
 if [ "${KEY5_REPO_ON}" = "yes" ] && [ -n "${KEY5_KERNEL_REPO:-}" ]; then
-    KPKG="$(ls -1 "${KEY5_KERNEL_REPO}"/*.pkg.tar.zst 2>/dev/null | head -n 1)"
+    KPKG="$(ls -1 "${KEY5_KERNEL_REPO}"/*.pkg.tar.zst 2>/dev/null | head -n 1 || true)"
     if [ -n "${KPKG}" ]; then
         MODDIRS="$(tar --zstd -tf "${KPKG}" 2>/dev/null \
-            | sed -n 's#^\(usr/lib/modules/[^/]*\)/.*$#\1#p' | sort -u | tr '\n' ' ')"
-        BOOTFILES="$(tar --zstd -tf "${KPKG}" 2>/dev/null | grep -E '^boot/|^etc/mkinitcpio.d/' | tr '\n' ' ')"
+            | sed -n 's#^\(\./\)\?\(usr/lib/modules/[^/]*\)/.*$#\2#p' | sort -u | tr '\n' ' ' || true)"
+        BOOTFILES="$(tar --zstd -tf "${KPKG}" 2>/dev/null \
+            | grep -E '^(\./)?(boot/|etc/mkinitcpio\.d/)' | tr '\n' ' ' || true)"
         echo "::warning::KERNEL-PKG ${KPKG##*/}: modules=[${MODDIRS:-?}] boot/preset=[${BOOTFILES:-?}]"
     fi
 fi
