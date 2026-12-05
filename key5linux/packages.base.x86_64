@@ -10,7 +10,12 @@ base
 dosfstools
 e2fsprogs
 intel-ucode
-linux
+# Key5Linux kernel: built from the upstream Linux source in CI
+# (tools/build_kernel.sh) with kernel/config.fragment cutting every subsystem
+# that has no counterpart in this OS - it is NOT the stock distro kernel.
+# build_archiso.sh falls back to the distro 'linux' package when the custom
+# kernel repository is not mounted (local/test builds).
+linux-key5
 # Curated linux-firmware subset instead of the meta package: drops
 # linux-firmware-atheros (legacy Qualcomm Atheros WiFi),
 # linux-firmware-other (misc/NPU/Mali/codec) and # (pre-GCN AMD - no Vulkan driver exists for those cards anyway) for ISO

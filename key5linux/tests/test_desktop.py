@@ -279,7 +279,7 @@ class Key5LinuxDesktopTests(unittest.TestCase):
             return {line.split("#", 1)[0].strip() for line in text.splitlines() if line.split("#", 1)[0].strip()}
 
         names = package_names(base_pkgs) | package_names(desktop_pkgs)
-        for required in ("base", "linux", "mkinitcpio", "mkinitcpio-archiso",
+        for required in ("base", "linux-key5", "mkinitcpio", "mkinitcpio-archiso",
                          "syslinux", "networkmanager", "gcc-libs", "sdl2",
                          "clang", "lld", "compiler-rt"):
             self.assertIn(required, names)
@@ -300,8 +300,10 @@ class Key5LinuxDesktopTests(unittest.TestCase):
                      "python", "python-pygame", "python-pillow",
                      "gcc", "ttf-montserrat", "ttf-dejavu",
                      # lean-OS trims: legacy pre-GCN AMD (no Vulkan there),
-                     # Bluetooth entirely, and the Arch installer shell
-                     "linux-firmware-radeon", "zsh"):
+                     # Bluetooth entirely, and the Arch installer shell;
+                     # the stock distro kernel is replaced by linux-key5
+                     # (trimmed upstream build)
+                     "linux-firmware-radeon", "zsh", "linux"):
             self.assertNotIn(junk, names)
 
         build_script = (REPO_ROOT / "key5linux" / "tools" / "build_archiso.sh").read_text(encoding="utf-8")
@@ -344,6 +346,31 @@ class Key5LinuxDesktopTests(unittest.TestCase):
         self.assertIn("arm_*", customize)
         self.assertIn("depmod -a", customize)
         self.assertIn("s#:/root:/usr/bin/zsh#:/root:/bin/bash#", build_script)
+        # custom trimmed kernel: local [key5] repository + linux-key5 with a
+        # fallback to the distro kernel when the repo is not mounted
+        self.assertIn("linux-key5", build_script)
+        self.assertIn('pkg="linux"', build_script)
+        self.assertIn("KEY5_KERNEL_REPO", build_script)
+        kernel_script = (REPO_ROOT / "key5linux" / "tools" / "build_kernel.sh").read_text(encoding="utf-8")
+        fragment = (REPO_ROOT / "key5linux" / "kernel" / "config.fragment").read_text(encoding="utf-8")
+        # the kernel is DELETED, not disabled: dead subsystems are =n in the
+        # upstream config, so they exist neither in vmlinuz nor as modules
+        for cut in ("CONFIG_BT=n", "CONFIG_MEDIA_SUPPORT=n", "CONFIG_HWMON=n",
+                    "CONFIG_NETFILTER=n", "CONFIG_WATCHDOG=n",
+                    "CONFIG_INFINIBAND=n", "CONFIG_STAGING=n",
+                    "CONFIG_FUSE_FS=n", "CONFIG_BTRFS_FS=n",
+                    "CONFIG_DRM_RADEON=n", "CONFIG_KVM=n", "CONFIG_HYPERV=n",
+                    "CONFIG_PCMCIA=n", "CONFIG_PARPORT=n"):
+            self.assertIn(cut, fragment)
+        # ... while everything the OS uses must stay (asserted at build time
+        # and re-asserted here on the fragment text)
+        for keep in ("CONFIG_VT=", "CONFIG_SERIAL_8250=", "CONFIG_EXT4_FS=",
+                     "CONFIG_DRM_I915=", "CONFIG_CFG80211="):
+            self.assertNotIn(keep + "n\n", fragment)
+        self.assertIn("for sym in VT UNIX98_PTYS", kernel_script)  # keep assertions
+        self.assertIn("the OS needs it", kernel_script)
+        self.assertIn("ALL_kver='/boot/vmlinuz-linux-key5'", kernel_script)
+        self.assertIn("GPL-2.0-only WITH Linux-syscall-note", kernel_script)
 
     def test_no_lvgl_dependency(self) -> None:
         for path in (REPO_ROOT / "key5linux").rglob("*.c"):

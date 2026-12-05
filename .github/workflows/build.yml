@@ -158,11 +158,87 @@ jobs:
             exit 1
           fi
 
+  custom-kernel:
+    name: Key5 trimmed kernel build (linux-key5)
+    # The kernel is compiled from the upstream source with the Key5 cut list
+    # (kernel/config.fragment). The result is cached by (config hash + distro
+    # kernel version): pushes that do not touch the kernel reuse the cached
+    # package and this job finishes in well under a minute.
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    outputs:
+      kernel-version: ${{ steps.kver.outputs.kv }}
+      cache-key: ${{ steps.ckey.outputs.key }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+
+      - name: Detect current distro kernel version
+        id: kver
+        run: |
+          KV="$(docker run --rm archlinux:latest bash -c '
+            pacman -Sy --noconfirm >/dev/null 2>&1 || true
+            pacman -Si linux 2>/dev/null | awk "/^Version/{print \$3; exit}" | cut -d- -f1')"
+          echo "kv=${KV}" >> "$GITHUB_OUTPUT"
+          test -n "${KV}"
+
+      - name: Compute kernel cache key
+        id: ckey
+        run: |
+          KEY="key5-kernel-v1-$(cat key5linux/kernel/config.fragment key5linux/tools/build_kernel.sh | sha256sum | cut -c1-16)-${{ steps.kver.outputs.kv }}"
+          echo "key=${KEY}" >> "$GITHUB_OUTPUT"
+          echo "key: ${KEY}"
+
+      - name: Restore cached kernel package
+        id: kcache
+        uses: actions/cache@v6
+        with:
+          path: key5-kernel-pkg
+          key: ${{ steps.ckey.outputs.key }}
+
+      - name: Build the trimmed kernel from the upstream source
+        if: steps.kcache.outputs.cache-hit != 'true'
+        timeout-minutes: 75
+        run: |
+          mkdir -p key5-kernel-pkg .cache/key5-ccache
+          docker run --rm \
+            -v "$PWD:/workspace" \
+            -v "$PWD/key5-kernel-pkg:/out" \
+            -v "$PWD/.cache/key5-ccache:/ccache" \
+            -e CCACHE_DIR=/ccache \
+            -w /workspace \
+            archlinux:latest \
+            bash key5linux/tools/build_kernel.sh /out
+          # docker writes as root; hand ownership back for cache & artifact
+          sudo chown -R "$(id -u):$(id -g)" key5-kernel-pkg .cache/key5-ccache 2>/dev/null || true
+
+      - name: Also cache the compiler cache (partial rebuilds)
+        if: steps.kcache.outputs.cache-hit != 'true'
+        uses: actions/cache@v6
+        with:
+          path: .cache/key5-ccache
+          key: key5-kernel-ccache-${{ steps.ckey.outputs.key }}
+
+      - name: Summarize kernel package
+        run: |
+          ls -lh key5-kernel-pkg/ || true
+          test -f key5-kernel-pkg/key5.db.tar.gz
+          echo "kernel: ${{ steps.kver.outputs.kv }} (cache key ${{ steps.ckey.outputs.key }})"
+
+      - name: Upload kernel package
+        uses: actions/upload-artifact@v7
+        with:
+          name: key5-kernel-pkg
+          path: key5-kernel-pkg/
+
   build-iso:
     name: Bootable ISO build & QEMU boot verification
     # Real ISO build on every push (tags & manual dispatch included);
     # pull_request events keep the fast tests-only job.
     if: github.event_name != 'pull_request'
+    needs: custom-kernel
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -194,12 +270,20 @@ jobs:
             key5linux-pacman-${{ runner.os }}-${{ hashFiles('key5linux/packages.x86_64', 'key5linux/packages.base.x86_64') }}-
             key5linux-pacman-${{ runner.os }}-
 
+      - name: Download the trimmed kernel package
+        uses: actions/download-artifact@v7
+        with:
+          name: key5-kernel-pkg
+          path: key5-kernel-pkg
+
       - name: Build Key5Linux bootable images on Arch Linux
         run: |
           mkdir -p .cache/key5linux-pacman/pkg
           docker run --rm --privileged \
             -v "$PWD:/workspace" \
             -v "$PWD/.cache/key5linux-pacman/pkg:/var/cache/pacman/pkg" \
+            -v "$PWD/key5-kernel-pkg:/opt/key5-kernel" \
+            -e KEY5_KERNEL_REPO=/opt/key5-kernel \
             -w /workspace \
             archlinux:latest \
             bash key5linux/tools/build_archiso.sh

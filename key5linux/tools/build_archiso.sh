@@ -98,6 +98,22 @@ line = (
 )
 if "NoExtract = usr/share/locale/*" not in text:
     text = text.replace("[options]\n", "[options]\n" + line, 1)
+
+# Custom Key5Linux kernel: when a local repository with the trimmed
+# linux-key5 package is mounted (CI builds it from the upstream source -
+# see tools/build_kernel.sh), register it as a file:// repository so
+# pacstrap installs our kernel instead of the stock distro one.
+import os
+repo_dir = os.environ.get("KEY5_KERNEL_REPO", "")
+if repo_dir and os.path.isfile(os.path.join(repo_dir, "key5.db.tar.gz")):
+    repo_block = (
+        "[key5]\n"
+        "SigLevel = Never\n"
+        f"Server = file://{repo_dir}/\n"
+    )
+    if "[key5]" not in text:
+        text = text.replace("[core]\n", repo_block + "\n[core]\n", 1)
+    print("local kernel repository registered: " + repo_dir)
 path.write_text(text, encoding="utf-8")
 PYINS
 
@@ -238,13 +254,30 @@ PYTUNE
 
 echo "::warning::BUILD_STAGE 4/7 start"
 echo "[4/7] Composing minimal Key5Linux package set (base + desktop, no releng rescue toolset)..."
+
+# Refresh databases through the profile pacman.conf (it also knows about the
+# local [key5] kernel repository when one is mounted)
+pacman --config "${PROFILE_DIR}/pacman.conf" -Sy --noconfirm >/dev/null 2>&1 || true
+KEY5_REPO_ON="no"
+if KEY5_DB="$(pacman --config "${PROFILE_DIR}/pacman.conf" -Sl key5 2>/dev/null | awk '{print $1; exit}')"; then
+    [ -n "${KEY5_DB}" ] && KEY5_REPO_ON="yes"
+fi
+if [ "${KEY5_REPO_ON}" != "yes" ]; then
+    echo "[Key5Linux] custom kernel repository not available - falling back to the distro 'linux' package"
+fi
+
 rm -f "${PROFILE_DIR}/packages.x86_64"
 for pkg_list in packages.base.x86_64 packages.x86_64; do
     while IFS= read -r line; do
         pkg="${line%%#*}"
         pkg="$(echo "${pkg}" | xargs)"
         [ -z "${pkg}" ] && continue
-        if pacman -Si "${pkg}" >/dev/null 2>&1; then
+        # without the custom kernel repository the trimmed linux-key5
+        # package cannot be resolved - use the stock distro kernel then
+        if [ "${pkg}" = "linux-key5" ] && [ "${KEY5_REPO_ON}" != "yes" ]; then
+            pkg="linux"
+        fi
+        if pacman --config "${PROFILE_DIR}/pacman.conf" -Si "${pkg}" >/dev/null 2>&1; then
             echo "${pkg}" >> "${PROFILE_DIR}/packages.x86_64"
         else
             echo "[WARN] Optional package '${pkg}' not found in mirror; skipping."
