@@ -352,8 +352,12 @@ jobs:
              > /tmp/legacyA.log 2>&1; then
             echo "::warning::LEGACY-A PASS: default entry boots on a no-ACPI machine"
           else
-            echo "::warning::LEGACY-A no full boot on no-ACPI machine (default entry) - tail:"
-            tail -n 20 /tmp/legacyA.log || true
+            echo "::warning::LEGACY-A no full boot on no-ACPI machine (default entry) - serial tail:"
+            sed -n '/Serial log tail:/,/QEMU stderr tail:/p' /tmp/legacyA.log \
+              | sed -e 's/\x1b\[[0-9;]*m//g' -e 's/[[:space:]]*$//' -e '/^$/d' \
+              | cut -c1-400 | tail -n 9 | while IFS= read -r l; do
+                echo "::warning::LEGACY-A ${l}"
+              done
           fi
           # Scenario B: the shipped safe-mode flags must boot on the same
           # broken-firmware machine - this is the contract for the
@@ -365,7 +369,11 @@ jobs:
             echo "::warning::LEGACY-B PASS: safe-mode (noapic nolapic) boots on a no-ACPI machine"
           else
             echo "::error::LEGACY-B FAIL: safe-mode flags did not boot on a no-ACPI machine"
-            tail -n 25 /tmp/legacyB.log || true
+            sed -n '/Serial log tail:/,/QEMU stderr tail:/p' /tmp/legacyB.log \
+              | sed -e 's/\x1b\[[0-9;]*m//g' -e 's/[[:space:]]*$//' -e '/^$/d' \
+              | cut -c1-400 | tail -n 9 | while IFS= read -r l; do
+                echo "::error::LEGACY-B ${l}"
+              done
             exit 1
           fi
 
