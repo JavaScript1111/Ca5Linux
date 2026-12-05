@@ -178,12 +178,10 @@ jobs:
       - name: Detect current distro kernel version
         id: kver
         run: |
-          KV="$(docker run --rm archlinux:latest bash -c '
-            pacman -Sy --noconfirm >/dev/null 2>&1 || true
-            pacman -Si linux 2>/dev/null | awk "/^Version/{print \$3; exit}" \
-              | cut -d- -f1 | sed "s/\\.arch[0-9]*$//")"
+          KV="$(docker run --rm archlinux:latest bash -c 'pacman -Sy --noconfirm >/dev/null 2>&1 || true; pacman -Si linux 2>/dev/null | sed -n "s/^Version: //p" | head -n 1 | cut -d- -f1 | cut -d. -f1-3')"
           echo "kv=${KV}" >> "$GITHUB_OUTPUT"
           test -n "${KV}"
+
 
       - name: Compute kernel cache key
         id: ckey
