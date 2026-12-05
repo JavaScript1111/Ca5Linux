@@ -335,6 +335,17 @@ jobs:
             exit 1
           fi
           echo "All boot-loader kernel/initramfs references exist in the ISO"
+          # evidence: which storage drivers are actually inside the
+          # initramfs (the boot medium must be findable on AHCI, PIIX IDE,
+          # virtio and NVMe machines)
+          IFILE="$(bsdtar -t -f key5linux.iso | grep -E "arch/boot/x86_64/initramfs-" | head -n 1)"
+          if [ -n "${IFILE}" ]; then
+            bsdtar -xOf key5linux.iso "${IFILE}" 2>/dev/null | bsdtar -tf - 2>/dev/null \
+              | grep -E "ata_piix|pata|ahci|sd_mod|sr_mod|cdrom|virtio_blk|virtio_scsi|nvme" \
+              | head -n 8 | while IFS= read -r l; do
+                echo "::warning::INITRAMFS-MODS ${l}"
+              done
+          fi
 
       - name: Legacy no-ACPI boot test (custom VM harness repro + safe-mode flags)
         run: |
@@ -373,11 +384,21 @@ jobs:
             echo "::warning::LEGACY-B PASS: safe-mode (noapic nolapic) boots on a no-ACPI machine"
           else
             echo "::error::LEGACY-B FAIL: safe-mode flags did not boot on a no-ACPI machine"
-            sed -n '/Serial log tail:/,/QEMU stderr tail:/p' /tmp/legacyB.log \
-              | sed -e 's/\x1b\[[0-9;]*m//g' -e 's/[[:space:]]*$//' -e '/^$/d' \
-              | cut -c1-400 | tail -n 9 | while IFS= read -r l; do
+            # device-probe lines first: they show whether the IDE/SATA/SCSI
+            # driver stack actually bound and the CD device appeared
+            DEVLINES="$(grep -aE 'ata[0-9]|sr[0-9]|sd[a-z] |scsi[0-9]|piix|ahci|ATA|IDE|cdrom|by-label|Call Trace|Kernel panic|BUG:|Oops' /tmp/legacyB.log \
+              | sed -e 's/\x1b\[[0-9;]*m//g' -e 's/[[:space:]]*$//' -e '/^$/d' | cut -c1-400 | tail -n 9 || true)"
+            if [ -n "${DEVLINES}" ]; then
+              printf '%s\n' "${DEVLINES}" | while IFS= read -r l; do
                 echo "::error::LEGACY-B ${l}"
               done
+            else
+              sed -n '/Serial log tail:/,/QEMU stderr tail:/p' /tmp/legacyB.log \
+                | sed -e 's/\x1b\[[0-9;]*m//g' -e 's/[[:space:]]*$//' -e '/^$/d' \
+                | cut -c1-400 | tail -n 9 | while IFS= read -r l; do
+                  echo "::error::LEGACY-B ${l}"
+                done
+            fi
             exit 1
           fi
 
