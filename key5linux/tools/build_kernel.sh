@@ -27,14 +27,12 @@ die()  { echo "::error::KERNEL $*"; exit 1; }
 mkdir -p "${OUT_DIR}"
 
 # ---------------------------------------------------------------- tools ----
-mark "installing build tools"
 pacman -Sy --noconfirm --needed base-devel bc cpio zstd xz curl ccache >/dev/null 2>&1
 
 # transparent ccache (Arch's ccache ships /usr/lib/ccache/bin wrappers)
 if [ -d /usr/lib/ccache/bin ]; then
     export PATH="/usr/lib/ccache/bin:${PATH}"
-    mark "ccache enabled: $(ccache --version 2>/dev/null | head -1 || echo unknown)"
-fi
+    fi
 
 # ------------------------------------------------------- distro version ----
 # Distro versions look like "7.3.6.arch1-2" (upstream.archN-pkgrel);
@@ -54,7 +52,6 @@ fi
 # ----------------------------------------------------------- sources -------
 WORK="$(mktemp -d /tmp/key5-kernel.XXXXXX)"
 cd "${WORK}"
-mark "downloading the linux-${KV} tarball from kernel.org"
 if ! curl -fL --retry 3 -o linux.tar.xz \
         "https://cdn.kernel.org/pub/linux/kernel/v${KV%%.*}.x/linux-${KV}.tar.xz"; then
     # fall back to the raw pre-suffix version (e.g. 7.3.6.arch1 -> 7.3.6)
@@ -68,7 +65,6 @@ if ! curl -fL --retry 3 -o linux.tar.xz \
         die "kernel.org download failed for linux-${KV}"
     fi
 fi
-mark "downloading the Arch Linux kernel configuration"
 # The packaging repo keeps the x86_64 config as config.x86_64; the tag equals
 # the distro package version (e.g. 7.3.6.arch1-2), so try the exact tag first
 # and fall back to the tip of the default branch.
@@ -77,7 +73,7 @@ for CFG_URL in \
     "https://gitlab.archlinux.org/archlinux/packaging/packages/linux/-/raw/main/config.x86_64" \
     "https://gitlab.archlinux.org/archlinux/packaging/packages/linux/-/raw/master/config.x86_64"; do
     if curl -fL --retry 3 -o arch-config "${CFG_URL}"; then
-        mark "config source: ${CFG_URL}"
+        echo "config source: ${CFG_URL}"
         break
     fi
 done
@@ -118,7 +114,13 @@ mark "built kernel release: ${RELEASE}"
 # ------------------------------------------------------------ package ------
 PKG="${WORK}/pkg"
 MODDIR="${PKG}/usr/lib/modules/${RELEASE}"
-make INSTALL_MOD_PATH="${PKG}" modules_install >/dev/null
+# NOTE: INSTALL_MOD_PATH must include /usr: modules_install installs to
+# <INSTALL_MOD_PATH>/lib/modules/<release>, and the package layout (and
+# Arch convention) is usr/lib/modules/<release>. Getting this wrong ships
+# a package with no modules at all - everything silently falls back to
+# the built-in drivers and machines needing modular drivers (e.g. PIIX
+# IDE) cannot find their boot medium.
+make INSTALL_MOD_PATH="${PKG}/usr" modules_install >/dev/null
 rm -f "${MODDIR}/build" "${MODDIR}/source"        # CI-absolute symlinks
 install -D -m 0644 System.map "${MODDIR}/System.map"
 install -D -m 0644 .config    "${MODDIR}/config"
@@ -168,7 +170,8 @@ if [ -f "${PKG}/.MTREE" ]; then
 fi
 PKGFILE="${OUT_DIR}/linux-key5-${KV}-1-x86_64.pkg.tar.zst"
 ( cd "${PKG}" && tar --zstd -cf "${PKGFILE}" "${PKG_CONTENTS[@]}" )
-mark "package built: $(basename "${PKGFILE}") ($(du -h "${PKGFILE}" | cut -f1)) mtree=$([ -f "${PKG}/.MTREE" ] && echo yes || echo no)"
+NMODS="$(find "${PKG}/usr/lib/modules/${RELEASE}/kernel" -name '*.ko*' 2>/dev/null | wc -l)"
+mark "package built: $(basename "${PKGFILE}") ($(du -h "${PKGFILE}" | cut -f1)) mtree=$([ -f "${PKG}/.MTREE" ] && echo yes || echo no) modules=${NMODS}"
 
 ( cd "${OUT_DIR}" && repo-add key5.db.tar.gz "$(basename "${PKGFILE}")" >/dev/null )
 mark "repo database: ${OUT_DIR}/key5.db.tar.gz"
