@@ -340,11 +340,11 @@ jobs:
           # virtio and NVMe machines)
           IFILE="$(bsdtar -t -f key5linux.iso | grep -E "arch/boot/x86_64/initramfs-" | head -n 1)"
           if [ -n "${IFILE}" ]; then
-            bsdtar -xOf key5linux.iso "${IFILE}" 2>/dev/null | bsdtar -tf - 2>/dev/null \
+            IMODS="$(bsdtar -xOf key5linux.iso "${IFILE}" 2>/dev/null \
+              | { bsdtar -tf - 2>/dev/null || zstd -dc 2>/dev/null | bsdtar -tf - 2>/dev/null; } \
               | grep -E "ata_piix|pata|ahci|sd_mod|sr_mod|cdrom|virtio_blk|virtio_scsi|nvme" \
-              | head -n 8 | while IFS= read -r l; do
-                echo "::warning::INITRAMFS-MODS ${l}"
-              done
+              | head -n 8 | tr '\n' ' ' || true)"
+            echo "::warning::INITRAMFS-MODS [${IMODS:-NONE-FOUND}]"
           fi
 
       - name: Legacy no-ACPI boot test (custom VM harness repro + safe-mode flags)

@@ -275,7 +275,9 @@ if [ "${KEY5_REPO_ON}" = "yes" ] && [ -n "${KEY5_KERNEL_REPO:-}" ]; then
             | sed -n 's#^\(\./\)\?\(usr/lib/modules/[^/]*\)/.*$#\2#p' | sort -u | tr '\n' ' ' || true)"
         BOOTFILES="$(tar --zstd -tf "${KPKG}" 2>/dev/null \
             | grep -E '^(\./)?(boot/|etc/mkinitcpio\.d/)' | tr '\n' ' ' || true)"
-        echo "::warning::KERNEL-PKG ${KPKG##*/}: modules=[${MODDIRS:-?}] boot/preset=[${BOOTFILES:-?}]"
+        ATAMODS="$(tar --zstd -tf "${KPKG}" 2>/dev/null \
+            | grep -E 'drivers/ata/' | head -n 6 | tr '\n' ' ' || true)"
+        echo "::warning::KERNEL-PKG ${KPKG##*/}: modules=[${MODDIRS:-?}] ata=[${ATAMODS:-MISSING}] preset=[${BOOTFILES:-?}]"
     fi
 fi
 

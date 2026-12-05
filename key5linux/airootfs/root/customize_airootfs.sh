@@ -55,7 +55,9 @@ fi
 if [ "${KEY5_BOOT_FAILED}" -ne 0 ]; then
     echo "[key5linux] warn: could not ensure /boot images for linux-key5" >&2
 fi
-mark "kernel boot images ensured (log: /root/key5-kernel-boot.log)"
+ATA_IN_INITRAMFS="$(lsinitcpio /boot/initramfs-linux-key5.img 2>/dev/null | grep -c "ata_piix\|ahci\|sr_mod\|sd_mod" || true)"
+ATA_IN_TREE="$(ls /usr/lib/modules/*-key5/kernel/drivers/ata/ 2>&1 | head -n 8 | tr '\n' ' ' || true)"
+mark "kernel boot images ensured: initramfs-storage-mods=${ATA_IN_INITRAMFS:-0} tree-ata=[${ATA_IN_TREE:-?}]"
 
 # --- Bluetooth: removed entirely (firmware + kernel stack).
 # Realtek BT cannot be separated from their WiFi firmware files - kept.
