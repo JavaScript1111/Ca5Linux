@@ -266,6 +266,18 @@ if [ "${KEY5_REPO_ON}" != "yes" ]; then
     echo "[Key5Linux] custom kernel repository not available - falling back to the distro 'linux' package"
 fi
 
+# surface the kernel package layout as an annotation (module dir name,
+# /boot image names) - it is what the boot-loader entries must match
+if [ "${KEY5_REPO_ON}" = "yes" ] && [ -n "${KEY5_KERNEL_REPO:-}" ]; then
+    KPKG="$(ls -1 "${KEY5_KERNEL_REPO}"/*.pkg.tar.zst 2>/dev/null | head -n 1)"
+    if [ -n "${KPKG}" ]; then
+        MODDIRS="$(tar --zstd -tf "${KPKG}" 2>/dev/null \
+            | sed -n 's#^\(usr/lib/modules/[^/]*\)/.*$#\1#p' | sort -u | tr '\n' ' ')"
+        BOOTFILES="$(tar --zstd -tf "${KPKG}" 2>/dev/null | grep -E '^boot/|^etc/mkinitcpio.d/' | tr '\n' ' ')"
+        echo "::warning::KERNEL-PKG ${KPKG##*/}: modules=[${MODDIRS:-?}] boot/preset=[${BOOTFILES:-?}]"
+    fi
+fi
+
 # The custom kernel package installs vmlinuz-linux-key5 /
 # initramfs-linux-key5.img - but the upstream releng boot-loader entries
 # reference vmlinuz-linux / initramfs-linux.img. Rewrite them (syslinux,
@@ -491,11 +503,20 @@ echo "[6/7] Running mkarchiso to build Key5Linux ISO..."
 # always surfaced as an annotation (the stage where a build dies is then
 # visible through the API without fetching job logs)
 set +e
-mkarchiso -v -w "${WORK_DIR}" -o "${OUT_DIR}" "${PROFILE_DIR}"
-MK_RC=$?
+mkarchiso -v -w "${WORK_DIR}" -o "${OUT_DIR}" "${PROFILE_DIR}" 2>&1 | tee /tmp/mkarchiso.log
+MK_RC="${PIPESTATUS[0]}"
 set -e
 echo "::warning::BUILD_STAGE 6/7 mkarchiso returned rc=${MK_RC}"
 if [ "${MK_RC}" -ne 0 ]; then
+    # GitHub drops ::warning:: annotations past a quota of 10 per step -
+    # that quota already ate the later stage markers, so surface the tail
+    # of mkarchiso's output as ::error:: annotations (separate quota)
+    tail -n 16 /tmp/mkarchiso.log \
+        | sed -e 's/\x1b\[[0-9;]*m//g' -e 's/[[:space:]]*$//' \
+        | grep -v '^$' | cut -c1-400 | tail -n 10 \
+        | while IFS= read -r l; do
+            echo "::error::MKARCHISO-TAIL ${l}"
+        done
     exit "${MK_RC}"
 fi
 
